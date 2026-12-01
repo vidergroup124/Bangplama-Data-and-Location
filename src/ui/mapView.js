@@ -59,6 +59,7 @@ export function renderMapView({
 
   let mapInstance = null;
   let markerLayerGroup = null;
+  let markersByPlaceId = new Map();
   let baseLayers = null;
   let currentBaseLayerKey = mapState.baseLayer || 'hybrid';
   let pinModeActive = false;
@@ -70,7 +71,8 @@ export function renderMapView({
   // =========================================================================
   const searchInput = el('input', {
     type: 'search',
-    placeholder: '🔍 ค้นหาชื่อสถานที่, เลเยอร์, ตำบล...',
+    placeholder: '🔍 ค้นหาชื่อสถานที่แล้วกด Enter...',
+    enterkeyhint: 'search',
     value: mapState.searchText || '',
     class: 'map-search-input',
   });
@@ -483,6 +485,7 @@ export function renderMapView({
     // 1) Update Leaflet Markers
     if (markerLayerGroup) {
       markerLayerGroup.clearLayers();
+      markersByPlaceId = new Map();
       for (const p of filtered) {
         const cat = categoryById[p.categoryId];
         const photos = Array.isArray(p.photos) ? p.photos : [];
@@ -564,6 +567,7 @@ export function renderMapView({
 
         marker.bindPopup(popupEl, { maxWidth: 280 });
         markerLayerGroup.addLayer(marker);
+        markersByPlaceId.set(p.id, marker);
       }
     }
 
@@ -601,8 +605,7 @@ export function renderMapView({
                 type: 'button',
                 class: 'link-btn',
                 onClick: () => {
-                  mapInstance?.flyTo([p.lat, p.lng], 16, { duration: 0.6 });
-                  mapContainer.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                  focusOnPlace(p);
                 },
               },
               p.name
@@ -692,6 +695,18 @@ export function renderMapView({
     }
   }
 
+  function focusOnPlace(place) {
+    if (!mapInstance || !place) return;
+    mapContainer.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    mapInstance.flyTo([place.lat, place.lng], 17, { duration: 0.7 });
+    const marker = markersByPlaceId.get(place.id);
+    if (marker) {
+      mapInstance.once('moveend', () => {
+        marker.openPopup();
+      });
+    }
+  }
+
   function fitVisibleMarkers() {
     if (!mapInstance) return;
     const filtered = getFilteredPlaces();
@@ -709,9 +724,76 @@ export function renderMapView({
     renderMarkersAndTable();
   }
 
+  function handleSearchEnter() {
+    const raw = searchInput.value.trim();
+    mapState.searchText = searchInput.value;
+    if (!raw) {
+      renderMarkersAndTable();
+      fitVisibleMarkers();
+      return;
+    }
+
+    const q = raw.toLowerCase();
+    let filtered = getFilteredPlaces();
+
+    // หากไม่พบในหมวดหมู่ที่เปิดอยู่ ให้ค้นหาจากทุกหมวดแล้วเปิดหมวดนั้นให้อัตโนมัติ
+    if (!filtered.length) {
+      const hiddenMatches = places.filter((p) => {
+        const catName = categoryById[p.categoryId]?.name || '';
+        const hay = [p.name, p.subLayer, p.subdistrict, p.address, p.description, p.contactInfo, catName]
+          .filter(Boolean)
+          .join(' ')
+          .toLowerCase();
+        return hay.includes(q);
+      });
+      if (hiddenMatches.length) {
+        for (const m of hiddenMatches) {
+          mapState.visibleCategoryIds.add(m.categoryId);
+        }
+        mapState.subLayerFilter = 'ALL';
+        refreshAll();
+        filtered = getFilteredPlaces();
+      }
+    }
+
+    if (!filtered.length) {
+      showToast(`ไม่พบสถานที่ที่ตรงกับ "${raw}"`, 'info');
+      return;
+    }
+
+    // ถ้าพบ 1 จุด หรือชื่อตรงเป๊ะ → เลื่อนแผนที่ไปหาจุดนั้นและเปิด Popup ทันที
+    const exactMatch = filtered.find((p) => (p.name || '').trim().toLowerCase() === q);
+    if (exactMatch) {
+      focusOnPlace(exactMatch);
+      return;
+    }
+    if (filtered.length === 1) {
+      focusOnPlace(filtered[0]);
+      return;
+    }
+
+    const startsMatches = filtered.filter((p) => (p.name || '').trim().toLowerCase().startsWith(q));
+    if (startsMatches.length === 1) {
+      focusOnPlace(startsMatches[0]);
+      return;
+    }
+
+    // หากพบหลายจุด ให้ซูมพอดีให้เห็นทุกจุดที่ค้นพบ
+    mapContainer.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    fitVisibleMarkers();
+    showToast(`พบ ${filtered.length} จุดที่ตรงกับ "${raw}" (ซูมแสดงทั้งหมดแล้ว)`, 'info');
+  }
+
   searchInput.addEventListener('input', () => {
     mapState.searchText = searchInput.value;
     renderMarkersAndTable();
+  });
+
+  searchInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      handleSearchEnter();
+    }
   });
 
   subLayerSelect.addEventListener('change', () => {
