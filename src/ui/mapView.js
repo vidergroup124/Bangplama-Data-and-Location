@@ -168,8 +168,9 @@ export function renderMapView({
   const baseLayerSelect = el(
     'select',
     { class: 'basemap-select', 'aria-label': 'เลือกชนิดแผนที่พื้นหลัง' },
-    el('option', { value: 'hybrid' }, '🛰️ ดาวเทียม + ชื่อถนน (แบบ My Maps)'),
-    el('option', { value: 'satellite' }, '🛰️ ดาวเทียมล้วน'),
+    el('option', { value: 'hybrid' }, '🛰️ ดาวเทียม + ถนน Google (แบบ My Maps)'),
+    el('option', { value: 'satellite' }, '🛰️ ดาวเทียมล้วน Google'),
+    el('option', { value: 'esri_hybrid' }, '🌍 ดาวเทียม Esri (สำรอง)'),
     el('option', { value: 'street' }, '🗺️ แผนที่ถนน (OpenStreetMap)')
   );
   baseLayerSelect.value = currentBaseLayerKey;
@@ -732,35 +733,47 @@ export function renderMapView({
   // ฟังก์ชันเริ่มต้น Leaflet หลังจาก DOM ถูก mount ลงเอกสารแล้ว
   function mountLeaflet() {
     if (mapInstance) return;
-    const satelliteTiles = L.tileLayer(
+    const googleHybrid = L.tileLayer('https://mt{s}.google.com/vt/lyrs=y&x={x}&y={y}&z={z}', {
+      subdomains: ['0', '1', '2', '3'],
+      attribution: 'Map data © Google',
+      maxNativeZoom: 20,
+      maxZoom: 21,
+    });
+    const googleSatellite = L.tileLayer('https://mt{s}.google.com/vt/lyrs=s&x={x}&y={y}&z={z}', {
+      subdomains: ['0', '1', '2', '3'],
+      attribution: 'Imagery © Google',
+      maxNativeZoom: 20,
+      maxZoom: 21,
+    });
+    const esriSatellite = L.tileLayer(
       'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
-      { attribution: 'Imagery © Esri', maxZoom: 19 }
+      { attribution: 'Imagery © Esri', maxNativeZoom: 17, maxZoom: 21 }
     );
-    const hybridLabels = L.tileLayer(
+    const esriLabels = L.tileLayer(
       'https://services.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}',
-      { maxZoom: 19, opacity: 0.9 }
+      { maxNativeZoom: 16, maxZoom: 21, opacity: 0.9 }
     );
-    const hybridRoads = L.tileLayer(
+    const esriRoads = L.tileLayer(
       'https://services.arcgisonline.com/ArcGIS/rest/services/Reference/World_Transportation/MapServer/tile/{z}/{y}/{x}',
-      { maxZoom: 19, opacity: 0.85 }
+      { maxNativeZoom: 16, maxZoom: 21, opacity: 0.85 }
     );
     const streetTiles = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
       attribution: '© OpenStreetMap contributors',
-      maxZoom: 19,
+      maxNativeZoom: 19,
+      maxZoom: 21,
     });
 
     baseLayers = {
-      hybrid: L.layerGroup([satelliteTiles, hybridRoads, hybridLabels]),
-      satellite: L.tileLayer(
-        'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
-        { attribution: 'Imagery © Esri', maxZoom: 19 }
-      ),
+      hybrid: googleHybrid,
+      satellite: googleSatellite,
+      esri_hybrid: L.layerGroup([esriSatellite, esriRoads, esriLabels]),
       street: streetTiles,
     };
 
     mapInstance = L.map(mapContainer, {
       center: [mapState.center?.lat || BANGPLAMA_CENTER.lat, mapState.center?.lng || BANGPLAMA_CENTER.lng],
       zoom: mapState.zoom || 12,
+      maxZoom: 21,
       zoomControl: true,
     });
 
