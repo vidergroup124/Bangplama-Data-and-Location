@@ -1,0 +1,452 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model — Bangplama Area Map Registry (สภ.บางปลาม้า)
+// ===============================================================
+//
+// Authentication Model (Firebase Auth Email/Password, auto-provisioned internal accounts):
+//   - Admin account: bangplama001@bangplama.local (no email_verified required)
+//   - Police officer account: p_<9-10 digit phone>@bangplama.local (no email_verified required)
+//   - Active officer status is verified against admin-managed `officers/{phone}.active == true`.
+//
+// Collection: officers/{phone}
+// Document ID: 9-10 digit Thai phone number matching ^[0-9]{9,10}$
+// Fields:
+//   - seq: int (optional, 0..100000) - roster sequence number
+//   - phone: string (required, must equal doc ID, ^[0-9]{9,10}$) - normalized phone
+//   - phoneDisplay: string (optional, <= 30 chars) - formatted display phone
+//   - fullName: string (required, 1..200 chars) - rank and full name
+//   - position: string (optional, <= 200 chars) - station position
+//   - callsign: string (optional, <= 100 chars) - radio callsign
+//   - category: string (optional, <= 100 chars) - officer category
+//   - note: string (optional, <= 1000 chars) - additional note
+//   - active: bool (required) - whether officer account is enabled
+//   - createdAt: timestamp or ISO string (optional, <= 64 chars)
+//   - updatedAt: timestamp or ISO string (optional, <= 64 chars)
+//
+// Collection: officer_auth/{hash}
+// Document ID: 64-char lowercase hex SHA-256 of "<phone>:<password>" (^[a-f0-9]{64}$)
+// Fields (ZERO PII):
+//   - active: bool (required) - indicates whether hash belongs to an active officer
+//
+// Collection: map_categories/{catId}
+// Document ID: category identifier (1..128 chars)
+// Fields:
+//   - id: string (required, must equal doc ID, 1..128 chars)
+//   - name: string (required, 1..200 chars)
+//   - icon: string (required, 1..32 chars)
+//   - color: string (required, 1..32 chars)
+//   - description: string (required, <= 2000 chars)
+//   - sortOrder: number (required, 0..100000)
+//   - createdBy: map (required, immutable for non-admin, { username, fullName, role, callsign?, position? })
+//   - createdAt: timestamp or ISO string (required, immutable for non-admin, <= 64 chars)
+//   - updatedBy: map (required, anti-spoofed, { username, fullName, role, callsign?, position? })
+//   - updatedAt: timestamp or ISO string (required, <= 64 chars)
+//
+// Collection: map_places/{placeId}
+// Document ID: place identifier (1..128 chars)
+// Fields:
+//   - id: string (required, must equal doc ID, 1..128 chars)
+//   - categoryId: string (required, 1..128 chars)
+//   - subLayer: string (required, <= 200 chars)
+//   - name: string (required, 1..300 chars)
+//   - description: string (required, <= 5000 chars)
+//   - address: string (required, <= 500 chars)
+//   - subdistrict: string (required, <= 150 chars)
+//   - contactInfo: string (required, <= 300 chars)
+//   - lat: number (required, -90..90)
+//   - lng: number (required, -180..180)
+//   - photos: list (required, <= 8 validated photo maps)
+//   - source: string (required, enum: 'seed', 'manual', 'kml_import')
+//   - createdBy: map (required, immutable for non-admin, { username, fullName, role, callsign?, position? })
+//   - createdAt: timestamp or ISO string (required, immutable for non-admin, <= 64 chars)
+//   - updatedBy: map (required, anti-spoofed, { username, fullName, role, callsign?, position? })
+//   - updatedAt: timestamp or ISO string (required, <= 64 chars)
+//
+// Collection: map_audit_logs/{logId}
+// Document ID: auto-generated (strictly append-only, immutable)
+// Fields:
+//   - timestamp: timestamp or ISO string (required, <= 64 chars)
+//   - actor: map (required, anti-spoofed against Firebase Auth identity)
+//   - action: string (required, enum)
+//   - targetType: string (required, enum: 'category', 'place', 'import', 'officer')
+//   - targetId: string (required, 1..128 chars)
+//   - targetName: string (required, <= 300 chars)
+//   - summary: string (required, <= 5000 chars)
+//   - previousSnapshot: map or null (optional, <= 20 entries)
+//
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Authentication & Role Helper Functions
+    // ===============================================================
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function uidUnchanged() {
+      return !('uid' in request.resource.data)
+        || request.resource.data.uid == request.auth.uid;
+    }
+
+    function uidNotModified() {
+      return !('uid' in request.resource.data)
+        || request.resource.data.uid == resource.data.uid;
+    }
+
+    function hasAuthEmail() {
+      return isAuthenticated()
+        && 'email' in request.auth.token
+        && request.auth.token.email is string;
+    }
+
+    function isAdmin() {
+      return hasAuthEmail()
+        && request.auth.token.email.lower() == 'bangplama001@bangplama.local';
+    }
+
+    function isOfficerEmail() {
+      return hasAuthEmail()
+        && request.auth.token.email.lower().matches('^p_[0-9]{9,10}@bangplama\\.local$');
+    }
+
+    function officerPhone() {
+      return request.auth.token.email.lower().split('@')[0].split('_')[1];
+    }
+
+    function isActiveOfficer() {
+      return isOfficerEmail()
+        && exists(/databases/$(database)/documents/officers/$(officerPhone()))
+        && get(/databases/$(database)/documents/officers/$(officerPhone())).data.active == true;
+    }
+
+    function isStationStaff() {
+      return isAdmin() || isActiveOfficer();
+    }
+
+    // ===============================================================
+    // Generic Validation Helper Functions
+    // ===============================================================
+
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isValidOptionalString(data, field, minLen, maxLen) {
+      return !(field in data)
+        || (data[field] is string
+            && data[field].size() >= minLen
+            && data[field].size() <= maxLen);
+    }
+
+    function isValidTimestampOrIso(val) {
+      return (val is timestamp)
+        || (val is string && val.size() > 0 && val.size() <= 64);
+    }
+
+    function isValidOptionalTimestampOrIso(data, field) {
+      return !(field in data) || isValidTimestampOrIso(data[field]);
+    }
+
+    function isValidImageDataUrl(val) {
+      return val is string
+        && val.size() > 11
+        && val.size() <= 650000
+        && val[0:11] == 'data:image/';
+    }
+
+    // ===============================================================
+    // Domain Validators (Used in BOTH create and update rules)
+    // ===============================================================
+
+    function isValidActor(actor) {
+      return actor is map
+        && actor.keys().hasOnly(['username', 'fullName', 'callsign', 'position', 'role'])
+        && actor.keys().hasAll(['username', 'fullName', 'role'])
+        && actor.username is string
+        && actor.username.size() > 0
+        && actor.username.size() <= 64
+        && actor.fullName is string
+        && actor.fullName.size() > 0
+        && actor.fullName.size() <= 200
+        && (!('callsign' in actor) || (actor.callsign is string && actor.callsign.size() <= 100))
+        && (!('position' in actor) || (actor.position is string && actor.position.size() <= 200))
+        && actor.role in ['admin', 'officer', 'system'];
+    }
+
+    function isValidPhotoItem(item) {
+      return item is map
+        && item.keys().hasOnly([
+             'id', 'name', 'caption', 'dataUrl', 'sizeBytes', 'uploadedAt', 'uploadedBy'
+           ])
+        && item.keys().hasAll(['id', 'name', 'dataUrl'])
+        && item.id is string && item.id.size() > 0 && item.id.size() <= 128
+        && item.name is string && item.name.size() > 0 && item.name.size() <= 255
+        && (!('caption' in item) || (item.caption is string && item.caption.size() <= 500))
+        && isValidImageDataUrl(item.dataUrl)
+        && (!('sizeBytes' in item) || (item.sizeBytes is number && item.sizeBytes >= 0 && item.sizeBytes <= 10485760))
+        && (!('uploadedAt' in item) || isValidTimestampOrIso(item.uploadedAt))
+        && (!('uploadedBy' in item) || (item.uploadedBy is string && item.uploadedBy.size() <= 200));
+    }
+
+    function isValidPhotoList(photos) {
+      return photos is list
+        && photos.size() <= 8
+        && (photos.size() < 1 || isValidPhotoItem(photos[0]))
+        && (photos.size() < 2 || isValidPhotoItem(photos[1]))
+        && (photos.size() < 3 || isValidPhotoItem(photos[2]))
+        && (photos.size() < 4 || isValidPhotoItem(photos[3]))
+        && (photos.size() < 5 || isValidPhotoItem(photos[4]))
+        && (photos.size() < 6 || isValidPhotoItem(photos[5]))
+        && (photos.size() < 7 || isValidPhotoItem(photos[6]))
+        && (photos.size() < 8 || isValidPhotoItem(photos[7]));
+    }
+
+    function isValidOfficer(data, phone) {
+      return phone.matches('^[0-9]{9,10}$')
+        && hasOnlyAllowedFields([
+             'seq', 'phone', 'phoneDisplay', 'fullName', 'position',
+             'callsign', 'category', 'note', 'active', 'updatedAt', 'createdAt'
+           ])
+        && hasRequiredFields(['phone', 'fullName', 'active'])
+        && data.phone is string
+        && data.phone == phone
+        && data.fullName is string
+        && data.fullName.size() > 0
+        && data.fullName.size() <= 200
+        && data.active is bool
+        && (!('seq' in data) || (data.seq is int && data.seq >= 0 && data.seq <= 100000))
+        && isValidOptionalString(data, 'phoneDisplay', 0, 30)
+        && isValidOptionalString(data, 'position', 0, 200)
+        && isValidOptionalString(data, 'callsign', 0, 100)
+        && isValidOptionalString(data, 'category', 0, 100)
+        && isValidOptionalString(data, 'note', 0, 1000)
+        && isValidOptionalTimestampOrIso(data, 'updatedAt')
+        && isValidOptionalTimestampOrIso(data, 'createdAt');
+    }
+
+    function isValidOfficerAuth(data) {
+      return hasOnlyAllowedFields(['active'])
+        && hasRequiredFields(['active'])
+        && data.active is bool;
+    }
+
+    function isValidCategory(data, catId) {
+      return catId.size() > 0
+        && catId.size() <= 128
+        && hasOnlyAllowedFields([
+             'id', 'name', 'icon', 'color', 'description', 'sortOrder',
+             'createdBy', 'createdAt', 'updatedBy', 'updatedAt'
+           ])
+        && hasRequiredFields([
+             'id', 'name', 'icon', 'color', 'description', 'sortOrder',
+             'createdBy', 'createdAt', 'updatedBy', 'updatedAt'
+           ])
+        && data.id is string
+        && data.id == catId
+        && data.name is string
+        && data.name.size() > 0
+        && data.name.size() <= 200
+        && data.icon is string
+        && data.icon.size() > 0
+        && data.icon.size() <= 32
+        && data.color is string
+        && data.color.size() > 0
+        && data.color.size() <= 32
+        && data.description is string
+        && data.description.size() <= 2000
+        && data.sortOrder is number
+        && data.sortOrder >= 0
+        && data.sortOrder <= 100000
+        && isValidActor(data.createdBy)
+        && isValidActor(data.updatedBy)
+        && isValidTimestampOrIso(data.createdAt)
+        && isValidTimestampOrIso(data.updatedAt);
+    }
+
+    function isValidPlace(data, placeId) {
+      return placeId.size() > 0
+        && placeId.size() <= 128
+        && hasOnlyAllowedFields([
+             'id', 'categoryId', 'subLayer', 'name', 'description',
+             'address', 'subdistrict', 'contactInfo', 'lat', 'lng',
+             'photos', 'source', 'createdBy', 'createdAt', 'updatedBy', 'updatedAt'
+           ])
+        && hasRequiredFields([
+             'id', 'categoryId', 'subLayer', 'name', 'description',
+             'address', 'subdistrict', 'contactInfo', 'lat', 'lng',
+             'photos', 'source', 'createdBy', 'createdAt', 'updatedBy', 'updatedAt'
+           ])
+        && data.id is string
+        && data.id == placeId
+        && data.categoryId is string
+        && data.categoryId.size() > 0
+        && data.categoryId.size() <= 128
+        && data.subLayer is string
+        && data.subLayer.size() <= 200
+        && data.name is string
+        && data.name.size() > 0
+        && data.name.size() <= 300
+        && data.description is string
+        && data.description.size() <= 5000
+        && data.address is string
+        && data.address.size() <= 500
+        && data.subdistrict is string
+        && data.subdistrict.size() <= 150
+        && data.contactInfo is string
+        && data.contactInfo.size() <= 300
+        && data.lat is number && data.lat >= -90 && data.lat <= 90
+        && data.lng is number && data.lng >= -180 && data.lng <= 180
+        && isValidPhotoList(data.photos)
+        && data.source in ['seed', 'manual', 'kml_import']
+        && isValidActor(data.createdBy)
+        && isValidActor(data.updatedBy)
+        && isValidTimestampOrIso(data.createdAt)
+        && isValidTimestampOrIso(data.updatedAt);
+    }
+
+    function isValidRecordCreateActor(data) {
+      return (isAdmin()
+          && ((data.updatedBy.role == 'admin' && data.updatedBy.username == 'bangplama001')
+              || (data.updatedBy.role == 'system' && data.updatedBy.username == 'system')))
+        || (!isAdmin()
+          && data.createdBy.username == officerPhone()
+          && data.createdBy.role == 'officer'
+          && data.updatedBy.username == officerPhone()
+          && data.updatedBy.role == 'officer');
+    }
+
+    function isValidRecordUpdateActor(data, existing) {
+      return (isAdmin()
+          && ((data.createdBy == existing.createdBy && data.createdAt == existing.createdAt)
+              || (data.createdBy.role == 'system' && data.createdBy.username == 'system'))
+          && ((data.updatedBy.role == 'admin' && data.updatedBy.username == 'bangplama001')
+              || (data.updatedBy.role == 'system' && data.updatedBy.username == 'system')))
+        || (!isAdmin()
+          && data.createdBy == existing.createdBy
+          && data.createdAt == existing.createdAt
+          && data.updatedBy.username == officerPhone()
+          && data.updatedBy.role == 'officer');
+    }
+
+    function isValidAuditLog(data) {
+      return hasOnlyAllowedFields([
+             'timestamp', 'actor', 'action', 'targetType',
+             'targetId', 'targetName', 'summary', 'previousSnapshot'
+           ])
+        && hasRequiredFields([
+             'timestamp', 'actor', 'action', 'targetType',
+             'targetId', 'targetName', 'summary'
+           ])
+        && isValidTimestampOrIso(data.timestamp)
+        && isValidActor(data.actor)
+        && data.action in [
+             'CATEGORY_CREATE', 'CATEGORY_UPDATE', 'CATEGORY_DELETE', 'CATEGORY_RESTORE',
+             'PLACE_CREATE', 'PLACE_UPDATE', 'PLACE_DELETE', 'PLACE_RESTORE',
+             'KML_IMPORT', 'OFFICER_UPDATE'
+           ]
+        && data.targetType in ['category', 'place', 'import', 'officer']
+        && data.targetId is string && data.targetId.size() > 0 && data.targetId.size() <= 128
+        && data.targetName is string && data.targetName.size() <= 300
+        && data.summary is string && data.summary.size() <= 5000
+        && (!('previousSnapshot' in data)
+            || data.previousSnapshot == null
+            || (data.previousSnapshot is map && data.previousSnapshot.size() <= 20));
+    }
+
+    function isValidAuditLogActor(data) {
+      return (isAdmin()
+          && data.actor.username == 'bangplama001'
+          && data.actor.role == 'admin')
+        || (!isAdmin()
+          && data.actor.username == officerPhone()
+          && data.actor.role == 'officer'
+          && data.action in [
+               'CATEGORY_CREATE', 'CATEGORY_UPDATE', 'CATEGORY_DELETE',
+               'PLACE_CREATE', 'PLACE_UPDATE', 'PLACE_DELETE',
+               'KML_IMPORT'
+             ]
+          && data.targetType in ['category', 'place', 'import']);
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    // Police officers roster (contains PII: officer phone & full name)
+    match /officers/{phone} {
+      allow get: if isAdmin() || (isOfficerEmail() && phone == officerPhone());
+      allow list: if isAdmin();
+      allow create: if isAdmin() && isValidOfficer(request.resource.data, phone);
+      allow update: if isAdmin() && isValidOfficer(request.resource.data, phone);
+      allow delete: if isAdmin();
+    }
+
+    // Hash-only pre-login registry (ZERO PII: { active: bool } only; list disabled)
+    match /officer_auth/{hash} {
+      allow get: if hash.matches('^[a-f0-9]{64}$');
+      allow list: if false;
+      allow create: if isAdmin()
+        && hash.matches('^[a-f0-9]{64}$')
+        && isValidOfficerAuth(request.resource.data);
+      allow update: if isAdmin()
+        && hash.matches('^[a-f0-9]{64}$')
+        && isValidOfficerAuth(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    // Map categories (readable & writable by authenticated active officers and admin)
+    match /map_categories/{catId} {
+      allow get, list: if isStationStaff();
+      allow create: if isStationStaff()
+        && isValidCategory(request.resource.data, catId)
+        && isValidRecordCreateActor(request.resource.data);
+      allow update: if isStationStaff()
+        && isValidCategory(request.resource.data, catId)
+        && isValidRecordUpdateActor(request.resource.data, resource.data);
+      allow delete: if isStationStaff();
+    }
+
+    // Map places & photos (readable & writable by authenticated active officers and admin)
+    match /map_places/{placeId} {
+      allow get, list: if isStationStaff();
+      allow create: if isStationStaff()
+        && isValidPlace(request.resource.data, placeId)
+        && isValidRecordCreateActor(request.resource.data);
+      allow update: if isStationStaff()
+        && isValidPlace(request.resource.data, placeId)
+        && isValidRecordUpdateActor(request.resource.data, resource.data);
+      allow delete: if isStationStaff();
+    }
+
+    // Immutable append-only audit trail (Admin read-only; staff append-only)
+    match /map_audit_logs/{logId} {
+      allow get, list: if isAdmin();
+      allow create: if isStationStaff()
+        && isValidAuditLog(request.resource.data)
+        && isValidAuditLogActor(request.resource.data);
+      allow update, delete: if false;
+    }
+
+    // Explicit catch-all default deny for any unmatched path
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

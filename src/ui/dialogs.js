@@ -1,0 +1,923 @@
+// Native <dialog> modals ตามแนวทาง Modern Web Guidance (closedby="any" + fallback, overscroll-behavior)
+import {
+  el,
+  clearNode,
+  formatThaiDateTime,
+  compressImageFile,
+  parseCoordinatesInput,
+  buildGoogleMapsUrl,
+  isValidLatLng,
+  BANGPLAMA_SUBDISTRICTS,
+  CATEGORY_COLOR_PRESETS,
+  CATEGORY_ICON_PRESETS,
+} from '../utils/helpers.js';
+import { dataService } from '../services/dataService.js';
+import { showToast } from './toast.js';
+
+function attachLightDismissFallback(dialog) {
+  if ('closedBy' in HTMLDialogElement.prototype) return;
+  const outside = (e) => {
+    const r = dialog.getBoundingClientRect();
+    return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+  };
+  let pressedOutside = false;
+  dialog.addEventListener('pointerdown', (e) => {
+    pressedOutside = outside(e);
+  });
+  dialog.addEventListener('pointerup', (e) => {
+    if (pressedOutside && outside(e)) dialog.close('');
+  });
+}
+
+let confirmDialog = null;
+let lightboxDialog = null;
+let detailDialog = null;
+let categoryDialog = null;
+let placeFormDialog = null;
+
+// =========================================================================
+// 1. Confirmation Dialog
+// =========================================================================
+export function openConfirmDialog({ title, message, confirmLabel = 'ยืนยัน', danger = false }) {
+  return new Promise((resolve) => {
+    if (!confirmDialog) {
+      confirmDialog = el('dialog', {
+        id: 'confirm-dialog',
+        class: 'confirm-dialog',
+        'aria-labelledby': 'confirm-dialog-title',
+      });
+      document.body.appendChild(confirmDialog);
+    }
+
+    clearNode(confirmDialog);
+
+    const cancelBtn = el(
+      'button',
+      { type: 'submit', value: 'cancel', class: 'btn btn-outline', autofocus: true },
+      'ยกเลิก'
+    );
+    const okBtn = el(
+      'button',
+      { type: 'submit', value: 'confirm', class: `btn ${danger ? 'btn-danger' : 'btn-maroon'}` },
+      confirmLabel
+    );
+
+    confirmDialog.appendChild(
+      el(
+        'div',
+        { class: 'dialog-header' },
+        el('h1', { id: 'confirm-dialog-title' }, title || 'ยืนยันการดำเนินการ')
+      )
+    );
+    confirmDialog.appendChild(
+      el(
+        'form',
+        { method: 'dialog', class: 'dialog-body' },
+        el('p', { style: 'margin:0 0 1.25rem;color:#334155;' }, message || ''),
+        el('div', { class: 'dialog-footer' }, cancelBtn, okBtn)
+      )
+    );
+
+    const onClose = () => {
+      const val = confirmDialog.returnValue;
+      confirmDialog.returnValue = '';
+      resolve(val === 'confirm');
+    };
+    confirmDialog.addEventListener('close', onClose, { once: true });
+    confirmDialog.showModal();
+  });
+}
+
+// =========================================================================
+// 2. Photo Lightbox Dialog
+// =========================================================================
+export function openPhotoLightbox(src, title = 'ภาพถ่ายสถานที่') {
+  if (!lightboxDialog) {
+    lightboxDialog = el('dialog', {
+      class: 'lightbox-dialog',
+      closedby: 'any',
+      'aria-label': 'ดูภาพถ่ายขนาดเต็ม',
+    });
+    attachLightDismissFallback(lightboxDialog);
+    document.body.appendChild(lightboxDialog);
+  }
+  clearNode(lightboxDialog);
+  lightboxDialog.appendChild(
+    el(
+      'div',
+      { class: 'dialog-header' },
+      el('h1', {}, title),
+      el(
+        'button',
+        {
+          type: 'button',
+          class: 'dialog-close-btn',
+          'aria-label': 'ปิดหน้าต่างภาพถ่าย',
+          onClick: () => lightboxDialog.close(),
+        },
+        '✕'
+      )
+    )
+  );
+  lightboxDialog.appendChild(el('img', { src, alt: title, class: 'lightbox-img' }));
+  lightboxDialog.showModal();
+}
+
+// =========================================================================
+// 3. Place Detail Dialog (ดูรายละเอียด + คลังภาพถ่ายสถานที่จริง + ประวัติผู้แก้ไข)
+// =========================================================================
+export function openPlaceDetailDialog(place, { category, onEdit, onDelete, onZoomToMap }) {
+  if (!detailDialog) {
+    detailDialog = el('dialog', {
+      id: 'place-detail-dialog',
+      closedby: 'any',
+      'aria-labelledby': 'place-detail-title',
+    });
+    attachLightDismissFallback(detailDialog);
+    document.body.appendChild(detailDialog);
+  }
+
+  clearNode(detailDialog);
+  const catColor = category?.color || '#2563eb';
+  const catLabel = category ? `${category.icon || '📍'} ${category.name}` : 'ไม่ระบุหมวดหมู่';
+
+  const infoItems = [
+    ['หมวดหมู่', catLabel],
+    ['กลุ่มย่อย / เลเยอร์', place.subLayer || '-'],
+    ['ตำบล', place.subdistrict || '-'],
+    ['ที่อยู่ / จุดอ้างอิง', place.address || '-'],
+    ['ผู้รับผิดชอบ / เบอร์ติดต่อ', place.contactInfo || '-'],
+    ['พิกัด GPS', `${Number(place.lat).toFixed(6)}, ${Number(place.lng).toFixed(6)}`],
+  ];
+
+  const photos = Array.isArray(place.photos) ? place.photos : [];
+  const photoSection = el(
+    'div',
+    { class: 'detail-section' },
+    el(
+      'h2',
+      { class: 'detail-section-title' },
+      `📷 ภาพถ่ายสถานที่จริงจากพื้นที่ (${photos.length} ภาพ)`
+    ),
+    photos.length
+      ? el(
+          'div',
+          { class: 'photo-gallery-grid' },
+          photos.map((ph, idx) =>
+            el(
+              'figure',
+              { class: 'photo-gallery-card' },
+              el('img', {
+                src: ph.dataUrl,
+                alt: ph.caption || `ภาพถ่าย ${place.name} #${idx + 1}`,
+                loading: 'lazy',
+                onClick: () =>
+                  openPhotoLightbox(ph.dataUrl, ph.caption || `${place.name} (ภาพที่ ${idx + 1})`),
+              }),
+              el(
+                'figcaption',
+                {},
+                ph.caption || `ภาพที่ ${idx + 1}`,
+                ph.uploadedBy ? el('span', { class: 'muted-sub' }, `โดย ${ph.uploadedBy}`) : null
+              )
+            )
+          )
+        )
+      : el(
+          'p',
+          { class: 'empty-hint' },
+          'ยังไม่มีภาพถ่ายสถานที่จริง กดปุ่ม "แก้ไข / เพิ่มภาพถ่าย" ด้านล่างเพื่ออัปโหลดภาพที่ถ่ายเองได้ทันที'
+        )
+  );
+
+  const cBy = place.createdBy || {};
+  const uBy = place.updatedBy || {};
+  const auditBox = el(
+    'div',
+    { class: 'audit-meta-box' },
+    el('div', {}, el('strong', {}, 'ผู้บันทึกตั้งต้น: '), `${cBy.fullName || '-'} (${cBy.callsign || '-'}) • ${formatThaiDateTime(place.createdAt)}`),
+    el('div', {}, el('strong', {}, 'แก้ไขล่าสุดโดย: '), `${uBy.fullName || '-'} (${uBy.callsign || '-'}) • ${formatThaiDateTime(place.updatedAt)}`)
+  );
+
+  detailDialog.appendChild(
+    el(
+      'div',
+      { class: 'dialog-header' },
+      el(
+        'div',
+        { style: 'display:flex;align-items:center;gap:0.6rem;min-width:0;' },
+        el(
+          'span',
+          {
+            class: 'cat-dot-lg',
+            style: `background:${catColor};`,
+          },
+          category?.icon || '📍'
+        ),
+        el('h1', { id: 'place-detail-title' }, place.name || 'รายละเอียดสถานที่')
+      ),
+      el(
+        'button',
+        {
+          type: 'button',
+          class: 'dialog-close-btn',
+          'aria-label': 'ปิดหน้าต่าง',
+          onClick: () => detailDialog.close(),
+        },
+        '✕'
+      )
+    )
+  );
+
+  detailDialog.appendChild(
+    el(
+      'div',
+      { class: 'dialog-body' },
+      el(
+        'div',
+        { class: 'detail-grid' },
+        infoItems.map(([label, val]) =>
+          el(
+            'div',
+            { class: 'detail-item' },
+            el('div', { class: 'detail-label' }, label),
+            el('div', { class: 'detail-value' }, val)
+          )
+        )
+      ),
+      place.description
+        ? el(
+            'div',
+            { class: 'detail-section' },
+            el('h2', { class: 'detail-section-title' }, '📝 รายละเอียด / หมายเหตุ'),
+            el('div', { class: 'detail-desc-box' }, place.description)
+          )
+        : null,
+      photoSection,
+      auditBox,
+      el(
+        'div',
+        { class: 'dialog-footer', style: 'justify-content:space-between;flex-wrap:wrap;' },
+        el(
+          'div',
+          { style: 'display:flex;gap:0.5rem;flex-wrap:wrap;' },
+          el(
+            'a',
+            {
+              href: buildGoogleMapsUrl(place.lat, place.lng),
+              target: '_blank',
+              rel: 'noopener noreferrer',
+              class: 'btn btn-navy btn-sm',
+            },
+            '🧭 นำทาง Google Maps'
+          ),
+          onZoomToMap
+            ? el(
+                'button',
+                {
+                  type: 'button',
+                  class: 'btn btn-outline btn-sm',
+                  onClick: () => {
+                    detailDialog.close();
+                    onZoomToMap(place);
+                  },
+                },
+                '🎯 ซูมดูบนแผนที่'
+              )
+            : null
+        ),
+        el(
+          'div',
+          { style: 'display:flex;gap:0.5rem;flex-wrap:wrap;' },
+          el(
+            'button',
+            {
+              type: 'button',
+              class: 'btn btn-maroon btn-sm',
+              onClick: () => {
+                detailDialog.close();
+                onEdit?.(place);
+              },
+            },
+            '✏️ แก้ไข / เพิ่มภาพถ่าย'
+          ),
+          el(
+            'button',
+            {
+              type: 'button',
+              class: 'btn btn-danger-outline btn-sm',
+              onClick: () => {
+                detailDialog.close();
+                onDelete?.(place);
+              },
+            },
+            '🗑️ ลบจุดนี้'
+          )
+        )
+      )
+    )
+  );
+
+  detailDialog.showModal();
+}
+
+// =========================================================================
+// 4. Category Add / Edit Dialog (เพิ่ม / แก้ไขหมวดหมู่)
+// =========================================================================
+export function openCategoryFormDialog({ category = null, nextSortOrder = 15, onSaved }) {
+  if (!categoryDialog) {
+    categoryDialog = el('dialog', {
+      id: 'category-form-dialog',
+      closedby: 'any',
+      'aria-labelledby': 'category-form-title',
+    });
+    attachLightDismissFallback(categoryDialog);
+    document.body.appendChild(categoryDialog);
+  }
+
+  clearNode(categoryDialog);
+  const isEdit = Boolean(category?.id);
+
+  let selectedColor = category?.color || '#2563eb';
+  let selectedIcon = category?.icon || '📍';
+
+  const nameInput = el('input', {
+    type: 'text',
+    id: 'cat-name-input',
+    required: true,
+    value: category?.name || '',
+    placeholder: 'เช่น จุดเสี่ยง, CCTV, สถานที่ที่สำคัญ, จับยาเสพติด...',
+    autofocus: true,
+  });
+
+  const iconInput = el('input', {
+    type: 'text',
+    id: 'cat-icon-input',
+    value: selectedIcon,
+    maxlength: '4',
+    style: 'width:80px;text-align:center;font-size:1.3rem;',
+  });
+
+  const colorInput = el('input', {
+    type: 'color',
+    id: 'cat-color-input',
+    value: selectedColor,
+    style: 'width:64px;height:44px;padding:3px;cursor:pointer;',
+  });
+
+  const descInput = el('textarea', {
+    id: 'cat-desc-input',
+    placeholder: 'คำอธิบายสั้นๆ ของหมวดหมู่นี้ (ไม่บังคับ)',
+  });
+  descInput.value = category?.description || '';
+
+  const sortInput = el('input', {
+    type: 'number',
+    id: 'cat-sort-input',
+    min: '1',
+    max: '999',
+    value: String(category?.sortOrder ?? nextSortOrder),
+  });
+
+  const iconPalette = el(
+    'div',
+    { class: 'preset-chips' },
+    CATEGORY_ICON_PRESETS.map((ic) =>
+      el(
+        'button',
+        {
+          type: 'button',
+          class: `preset-icon-btn ${ic === selectedIcon ? 'active' : ''}`,
+          onClick: (e) => {
+            selectedIcon = ic;
+            iconInput.value = ic;
+            iconPalette.querySelectorAll('.preset-icon-btn').forEach((b) => b.classList.remove('active'));
+            e.currentTarget.classList.add('active');
+          },
+        },
+        ic
+      )
+    )
+  );
+
+  const colorPalette = el(
+    'div',
+    { class: 'preset-chips' },
+    CATEGORY_COLOR_PRESETS.map((clr) =>
+      el('button', {
+        type: 'button',
+        class: `preset-color-btn ${clr === selectedColor ? 'active' : ''}`,
+        style: `background:${clr};`,
+        'aria-label': `เลือกสี ${clr}`,
+        onClick: (e) => {
+          selectedColor = clr;
+          colorInput.value = clr;
+          colorPalette.querySelectorAll('.preset-color-btn').forEach((b) => b.classList.remove('active'));
+          e.currentTarget.classList.add('active');
+        },
+      })
+    )
+  );
+
+  iconInput.addEventListener('input', () => {
+    selectedIcon = iconInput.value.trim() || '📍';
+  });
+  colorInput.addEventListener('input', () => {
+    selectedColor = colorInput.value;
+  });
+
+  const saveBtn = el('button', { type: 'submit', class: 'btn btn-maroon' }, isEdit ? '💾 บันทึกการแก้ไขหมวดหมู่' : '➕ สร้างหมวดหมู่ใหม่');
+
+  const form = el(
+    'form',
+    {
+      class: 'dialog-body',
+      onSubmit: async (e) => {
+        e.preventDefault();
+        if (!form.reportValidity()) return;
+        saveBtn.disabled = true;
+        saveBtn.textContent = 'กำลังบันทึก...';
+        try {
+          const saved = await dataService.saveCategory(
+            {
+              name: nameInput.value,
+              icon: selectedIcon,
+              color: selectedColor,
+              description: descInput.value,
+              sortOrder: Number(sortInput.value) || nextSortOrder,
+            },
+            category
+          );
+          categoryDialog.close();
+          showToast(isEdit ? `แก้ไขหมวดหมู่ "${saved.name}" เรียบร้อย` : `เพิ่มหมวดหมู่ "${saved.name}" เรียบร้อย`, 'success');
+          onSaved?.(saved);
+        } catch (err) {
+          showToast(err?.message || 'บันทึกหมวดหมู่ไม่สำเร็จ', 'error');
+          saveBtn.disabled = false;
+          saveBtn.textContent = isEdit ? '💾 บันทึกการแก้ไขหมวดหมู่' : '➕ สร้างหมวดหมู่ใหม่';
+        }
+      },
+    },
+    el(
+      'div',
+      { class: 'field', style: 'margin-bottom:0.85rem;' },
+      el('label', { for: 'cat-name-input' }, 'ชื่อหมวดหมู่', el('span', { class: 'req-star' }, '*')),
+      nameInput
+    ),
+    el(
+      'div',
+      { class: 'form-grid-2', style: 'margin-bottom:0.85rem;' },
+      el(
+        'div',
+        { class: 'field' },
+        el('label', { for: 'cat-icon-input' }, 'ไอคอนหมุด'),
+        el('div', { style: 'display:flex;gap:0.5rem;align-items:center;' }, iconInput, el('span', { class: 'field-hint' }, 'เลือกด้านล่างหรือพิมพ์อิโมจิ')),
+        iconPalette
+      ),
+      el(
+        'div',
+        { class: 'field' },
+        el('label', { for: 'cat-color-input' }, 'สีหมุดบนแผนที่'),
+        el('div', { style: 'display:flex;gap:0.5rem;align-items:center;' }, colorInput, el('span', { class: 'field-hint' }, 'เลือกสีที่แยกความต่างได้ง่าย')),
+        colorPalette
+      )
+    ),
+    el(
+      'div',
+      { class: 'form-grid-2', style: 'margin-bottom:0.85rem;' },
+      el('div', { class: 'field' }, el('label', { for: 'cat-desc-input' }, 'คำอธิบายหมวดหมู่'), descInput),
+      el('div', { class: 'field' }, el('label', { for: 'cat-sort-input' }, 'ลำดับการแสดงผล'), sortInput)
+    ),
+    el(
+      'div',
+      { class: 'dialog-footer' },
+      el('button', { type: 'button', class: 'btn btn-outline', onClick: () => categoryDialog.close() }, 'ยกเลิก'),
+      saveBtn
+    )
+  );
+
+  categoryDialog.appendChild(
+    el(
+      'div',
+      { class: 'dialog-header' },
+      el('h1', { id: 'category-form-title' }, isEdit ? `✏️ แก้ไขหมวดหมู่: ${category.name}` : '➕ เพิ่มหมวดหมู่แผนที่ใหม่'),
+      el(
+        'button',
+        { type: 'button', class: 'dialog-close-btn', 'aria-label': 'ปิด', onClick: () => categoryDialog.close() },
+        '✕'
+      )
+    )
+  );
+  categoryDialog.appendChild(form);
+  categoryDialog.showModal();
+}
+
+// =========================================================================
+// 5. Place Add / Edit Dialog (เพิ่ม/แก้ไขจุดสถานที่ + อัปโหลดภาพถ่ายจริงหลายภาพ)
+// =========================================================================
+export function openPlaceFormDialog({
+  place = null,
+  categories = [],
+  existingSubLayers = [],
+  defaultCategoryId = '',
+  defaultLatLng = null,
+  onSaved,
+  onDelete,
+}) {
+  if (!placeFormDialog) {
+    placeFormDialog = el('dialog', {
+      id: 'place-form-dialog',
+      class: 'dialog-wide',
+      closedby: 'none',
+      'aria-labelledby': 'place-form-title',
+    });
+    document.body.appendChild(placeFormDialog);
+  }
+
+  clearNode(placeFormDialog);
+  const isEdit = Boolean(place?.id);
+  const categoryNameById = Object.fromEntries(categories.map((c) => [c.id, c.name]));
+
+  // State สำหรับภาพถ่ายสถานที่จริง
+  let photos = Array.isArray(place?.photos) ? place.photos.map((p) => ({ ...p })) : [];
+
+  const catSelect = el(
+    'select',
+    { id: 'pf-category', required: true },
+    categories.map((c) => el('option', { value: c.id }, `${c.icon || '📍'} ${c.name}`))
+  );
+  catSelect.value = place?.categoryId || defaultCategoryId || categories[0]?.id || '';
+
+  const nameInput = el('input', {
+    type: 'text',
+    id: 'pf-name',
+    required: true,
+    value: place?.name || '',
+    placeholder: 'เช่น เทศบาลตำบลโคกคราม, กล้อง CCTV แยกไฟแดง, จุดเสี่ยงสะพาน...',
+    autofocus: true,
+  });
+
+  const subLayerListId = 'pf-sublayer-suggestions';
+  const subLayerInput = el('input', {
+    type: 'text',
+    id: 'pf-sublayer',
+    list: subLayerListId,
+    value: place?.subLayer || '',
+    placeholder: 'เช่น เทศบาล - อบต., สายตรวจ, จุดสกัดหลัก (ไม่บังคับ)',
+  });
+  const subLayerDatalist = el(
+    'datalist',
+    { id: subLayerListId },
+    existingSubLayers.map((sl) => el('option', { value: sl }))
+  );
+
+  const subdistrictSelect = el(
+    'select',
+    { id: 'pf-subdistrict' },
+    el('option', { value: '' }, '-- ไม่ระบุตำบล --'),
+    BANGPLAMA_SUBDISTRICTS.map((sd) => el('option', { value: sd }, sd))
+  );
+  subdistrictSelect.value = place?.subdistrict || '';
+
+  const addressInput = el('input', {
+    type: 'text',
+    id: 'pf-address',
+    value: place?.address || '',
+    placeholder: 'หมู่บ้าน / ถนน / จุดสังเกตใกล้เคียง',
+  });
+
+  const contactInput = el('input', {
+    type: 'text',
+    id: 'pf-contact',
+    value: place?.contactInfo || '',
+    placeholder: 'เช่น สายตรวจ ร.ต.อ.อำนาจ / 035-xxx-xxx',
+  });
+
+  const descInput = el('textarea', {
+    id: 'pf-desc',
+    placeholder: 'รายละเอียดเพิ่มเติมของสถานที่ มุมกล้อง เหตุการณ์ หรือข้อควรระวัง...',
+  });
+  descInput.value = place?.description || '';
+
+  const latInput = el('input', {
+    type: 'number',
+    id: 'pf-lat',
+    step: 'any',
+    required: true,
+    value: place?.lat ?? defaultLatLng?.lat ?? '',
+    placeholder: 'เช่น 14.351100',
+  });
+  const lngInput = el('input', {
+    type: 'number',
+    id: 'pf-lng',
+    step: 'any',
+    required: true,
+    value: place?.lng ?? defaultLatLng?.lng ?? '',
+    placeholder: 'เช่น 100.082800',
+  });
+
+  const pasteCoordInput = el('input', {
+    type: 'text',
+    id: 'pf-paste-coord',
+    placeholder: 'วางลิงก์ Google Maps หรือพิกัด เช่น 14.3511, 100.0828 แล้วกดแปลง',
+  });
+
+  const gpsBtn = el(
+    'button',
+    {
+      type: 'button',
+      class: 'btn btn-navy btn-sm',
+      onClick: () => {
+        if (!navigator.geolocation) {
+          showToast('เบราว์เซอร์ไม่รองรับการอ่านพิกัด GPS', 'error');
+          return;
+        }
+        gpsBtn.disabled = true;
+        gpsBtn.textContent = '⏳ กำลังจับสัญญาณ GPS...';
+        navigator.geolocation.getCurrentPosition(
+          (pos) => {
+            latInput.value = pos.coords.latitude.toFixed(6);
+            lngInput.value = pos.coords.longitude.toFixed(6);
+            gpsBtn.disabled = false;
+            gpsBtn.textContent = '📍 ดึงพิกัด GPS ปัจจุบัน';
+            showToast('ดึงพิกัด GPS ปัจจุบันสำเร็จ', 'success');
+          },
+          (err) => {
+            gpsBtn.disabled = false;
+            gpsBtn.textContent = '📍 ดึงพิกัด GPS ปัจจุบัน';
+            showToast(`ไม่สามารถอ่าน GPS ได้: ${err.message}`, 'error');
+          },
+          { enableHighAccuracy: true, timeout: 10000 }
+        );
+      },
+    },
+    '📍 ดึงพิกัด GPS ปัจจุบัน'
+  );
+
+  const parseBtn = el(
+    'button',
+    {
+      type: 'button',
+      class: 'btn btn-outline btn-sm',
+      onClick: () => {
+        const parsed = parseCoordinatesInput(pasteCoordInput.value);
+        if (!parsed) {
+          showToast('ไม่พบพิกัดในข้อความที่วาง กรุณาวางรูปแบบ "14.3511, 100.0828" หรือลิงก์ Google Maps', 'error');
+          return;
+        }
+        latInput.value = parsed.lat.toFixed(6);
+        lngInput.value = parsed.lng.toFixed(6);
+        pasteCoordInput.value = '';
+        showToast(`แปลงพิกัดสำเร็จ: ${parsed.lat.toFixed(5)}, ${parsed.lng.toFixed(5)}`, 'success');
+      },
+    },
+    '✨ แปลงพิกัด'
+  );
+
+  // ส่วนอัปโหลดภาพถ่ายสถานที่จริง (ถ่ายเอง / เลือกจากเครื่อง)
+  const photoPreviewList = el('div', { class: 'photo-edit-grid' });
+  const photoStatusText = el('span', { class: 'field-hint' }, '');
+
+  function renderPhotoPreviews() {
+    clearNode(photoPreviewList);
+    photoStatusText.textContent = `อัปโหลดแล้ว ${photos.length}/8 ภาพ (บีบอัดอัตโนมัติเพื่อความรวดเร็ว)`;
+
+    if (!photos.length) {
+      photoPreviewList.appendChild(
+        el(
+          'div',
+          { class: 'photo-empty-box' },
+          '📷 ยังไม่มีภาพถ่ายสถานที่จริง — กดปุ่ม "เลือก/ถ่ายภาพสถานที่" ด้านบนเพื่อเพิ่มภาพที่เราถ่ายเอง (ไม่ได้ดึงจาก Google Earth)'
+        )
+      );
+      return;
+    }
+
+    photos.forEach((ph, idx) => {
+      const capInput = el('input', {
+        type: 'text',
+        value: ph.caption || '',
+        placeholder: 'คำอธิบายภาพ เช่น ด้านหน้าอาคาร, มุมกล้อง...',
+        class: 'photo-caption-input',
+        onInput: (e) => {
+          photos[idx].caption = e.target.value;
+        },
+      });
+      photoPreviewList.appendChild(
+        el(
+          'div',
+          { class: 'photo-edit-card' },
+          el('img', {
+            src: ph.dataUrl,
+            alt: ph.caption || `ภาพที่ ${idx + 1}`,
+            onClick: () => openPhotoLightbox(ph.dataUrl, ph.caption || `ภาพที่ ${idx + 1}`),
+          }),
+          capInput,
+          el(
+            'button',
+            {
+              type: 'button',
+              class: 'photo-remove-btn',
+              'aria-label': `ลบภาพที่ ${idx + 1}`,
+              onClick: () => {
+                photos.splice(idx, 1);
+                renderPhotoPreviews();
+              },
+            },
+            '✕ ลบภาพ'
+          )
+        )
+      );
+    });
+  }
+
+  const fileInput = el('input', {
+    type: 'file',
+    id: 'pf-photo-input',
+    accept: 'image/*',
+    multiple: true,
+    class: 'visually-hidden',
+  });
+
+  fileInput.addEventListener('change', async () => {
+    const files = Array.from(fileInput.files || []);
+    if (!files.length) return;
+    const remaining = 8 - photos.length;
+    if (remaining <= 0) {
+      showToast('อัปโหลดได้สูงสุด 8 ภาพต่อ 1 สถานที่', 'error');
+      fileInput.value = '';
+      return;
+    }
+    const chosen = files.slice(0, remaining);
+    photoStatusText.textContent = '⏳ กำลังบีบอัดและเตรียมภาพถ่าย...';
+    for (const f of chosen) {
+      try {
+        const compressed = await compressImageFile(f);
+        photos.push(compressed);
+      } catch (err) {
+        showToast(err?.message || `อ่านไฟล์ ${f.name} ไม่สำเร็จ`, 'error');
+      }
+    }
+    fileInput.value = '';
+    renderPhotoPreviews();
+  });
+
+  renderPhotoPreviews();
+
+  const submitBtn = el(
+    'button',
+    { type: 'submit', class: 'btn btn-maroon' },
+    isEdit ? '💾 บันทึกการแก้ไขจุดสถานที่' : '💾 บันทึกจุดสถานที่ใหม่'
+  );
+
+  const form = el(
+    'form',
+    {
+      class: 'dialog-body',
+      onSubmit: async (e) => {
+        e.preventDefault();
+        if (!form.reportValidity()) return;
+        const lat = Number(latInput.value);
+        const lng = Number(lngInput.value);
+        if (!isValidLatLng(lat, lng)) {
+          showToast('กรุณากรอกพิกัดละติจูดและลองจิจูดให้ถูกต้อง', 'error');
+          return;
+        }
+        submitBtn.disabled = true;
+        submitBtn.textContent = 'กำลังบันทึก...';
+        try {
+          const saved = await dataService.savePlace(
+            {
+              categoryId: catSelect.value,
+              name: nameInput.value,
+              subLayer: subLayerInput.value,
+              subdistrict: subdistrictSelect.value,
+              address: addressInput.value,
+              contactInfo: contactInput.value,
+              description: descInput.value,
+              lat,
+              lng,
+              photos,
+            },
+            place,
+            categoryNameById
+          );
+          placeFormDialog.close();
+          showToast(isEdit ? `บันทึกการแก้ไข "${saved.name}" เรียบร้อย` : `เพิ่มจุด "${saved.name}" เรียบร้อย`, 'success');
+          onSaved?.(saved);
+        } catch (err) {
+          showToast(err?.message || 'บันทึกข้อมูลไม่สำเร็จ', 'error');
+          submitBtn.disabled = false;
+          submitBtn.textContent = isEdit ? '💾 บันทึกการแก้ไขจุดสถานที่' : '💾 บันทึกจุดสถานที่ใหม่';
+        }
+      },
+    },
+    el(
+      'div',
+      { class: 'form-grid-2', style: 'margin-bottom:0.8rem;' },
+      el('div', { class: 'field' }, el('label', { for: 'pf-category' }, 'หมวดหมู่แผนที่', el('span', { class: 'req-star' }, '*')), catSelect),
+      el('div', { class: 'field' }, el('label', { for: 'pf-name' }, 'ชื่อสถานที่ / ชื่อจุด', el('span', { class: 'req-star' }, '*')), nameInput)
+    ),
+    el(
+      'div',
+      { class: 'form-grid-3', style: 'margin-bottom:0.8rem;' },
+      el('div', { class: 'field' }, el('label', { for: 'pf-sublayer' }, 'กลุ่มย่อย / เลเยอร์'), subLayerInput, subLayerDatalist),
+      el('div', { class: 'field' }, el('label', { for: 'pf-subdistrict' }, 'ตำบล (อ.บางปลาม้า)'), subdistrictSelect),
+      el('div', { class: 'field' }, el('label', { for: 'pf-contact' }, 'ผู้รับผิดชอบ / เบอร์ติดต่อ'), contactInput)
+    ),
+    el(
+      'div',
+      { class: 'field', style: 'margin-bottom:0.8rem;' },
+      el('label', { for: 'pf-address' }, 'ที่อยู่ / จุดสังเกตใกล้เคียง'),
+      addressInput
+    ),
+    el(
+      'div',
+      { class: 'coord-box', style: 'margin-bottom:0.85rem;' },
+      el(
+        'div',
+        { style: 'display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:0.5rem;margin-bottom:0.55rem;' },
+        el('strong', { style: 'font-size:0.92rem;color:#0c2647;' }, '📌 พิกัดตำแหน่งบนแผนที่ (Latitude / Longitude)'),
+        gpsBtn
+      ),
+      el(
+        'div',
+        { class: 'form-grid-2', style: 'margin-bottom:0.55rem;' },
+        el('div', { class: 'field' }, el('label', { for: 'pf-lat' }, 'ละติจูด (Lat)', el('span', { class: 'req-star' }, '*')), latInput),
+        el('div', { class: 'field' }, el('label', { for: 'pf-lng' }, 'ลองจิจูด (Lng)', el('span', { class: 'req-star' }, '*')), lngInput)
+      ),
+      el(
+        'div',
+        { style: 'display:flex;gap:0.5rem;align-items:center;' },
+        pasteCoordInput,
+        parseBtn
+      )
+    ),
+    el(
+      'div',
+      { class: 'field', style: 'margin-bottom:0.85rem;' },
+      el('label', { for: 'pf-desc' }, 'รายละเอียด / หมายเหตุ'),
+      descInput
+    ),
+    el(
+      'div',
+      { class: 'photo-upload-box', style: 'margin-bottom:0.9rem;' },
+      el(
+        'div',
+        { style: 'display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:0.5rem;margin-bottom:0.6rem;' },
+        el(
+          'div',
+          {},
+          el('strong', { style: 'font-size:0.95rem;color:#0f172a;display:block;' }, '📷 ภาพถ่ายสถานที่จริง (ถ่ายเอง / อัปโหลดจากเครื่อง)'),
+          photoStatusText
+        ),
+        el(
+          'label',
+          { for: 'pf-photo-input', class: 'btn btn-navy btn-sm', style: 'cursor:pointer;' },
+          '📤 เลือก / ถ่ายภาพสถานที่'
+        ),
+        fileInput
+      ),
+      photoPreviewList
+    ),
+    el(
+      'div',
+      { class: 'dialog-footer', style: 'justify-content:space-between;' },
+      isEdit && onDelete
+        ? el(
+            'button',
+            {
+              type: 'button',
+              class: 'btn btn-danger-outline',
+              onClick: () => {
+                placeFormDialog.close();
+                onDelete(place);
+              },
+            },
+            '🗑️ ลบจุดนี้'
+          )
+        : el('span', {}),
+      el(
+        'div',
+        { style: 'display:flex;gap:0.5rem;' },
+        el('button', { type: 'button', class: 'btn btn-outline', onClick: () => placeFormDialog.close() }, 'ยกเลิก'),
+        submitBtn
+      )
+    )
+  );
+
+  placeFormDialog.appendChild(
+    el(
+      'div',
+      { class: 'dialog-header' },
+      el('h1', { id: 'place-form-title' }, isEdit ? `✏️ แก้ไขจุดสถานที่: ${place.name}` : '➕ เพิ่มจุดสถานที่ใหม่บนแผนที่'),
+      el(
+        'button',
+        { type: 'button', class: 'dialog-close-btn', 'aria-label': 'ปิด', onClick: () => placeFormDialog.close() },
+        '✕'
+      )
+    )
+  );
+  placeFormDialog.appendChild(form);
+  placeFormDialog.showModal();
+}
