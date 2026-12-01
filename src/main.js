@@ -184,9 +184,9 @@ function getExistingSubLayers() {
 
 async function handleDeletePlace(place) {
   const confirmed = await openConfirmDialog({
-    title: 'ยืนยันการลบจุดสถานที่',
-    message: `ต้องการลบ "${place.name || 'ไม่ระบุชื่อ'}" ออกจากแผนที่ใช่หรือไม่? ประวัติการลบจะถูกบันทึกไว้ในแผงควบคุมผู้ดูแลระบบ`,
-    confirmLabel: 'ยืนยันลบจุดสถานที่',
+    title: '⚠️ คุณแน่ใจว่าจะลบจุดนี้ใช่ไหม?',
+    message: `คุณแน่ใจว่าจะลบจุด "${place.name || 'ไม่ระบุชื่อ'}" ออกจากแผนที่ใช่หรือไม่? (ประวัติการลบจะถูกบันทึกไว้ในแผงควบคุมแอดมิน)`,
+    confirmLabel: '🗑️ ยืนยันลบจุดนี้',
     danger: true,
   });
   if (!confirmed) return;

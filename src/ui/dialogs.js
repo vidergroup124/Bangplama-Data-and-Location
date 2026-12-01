@@ -66,7 +66,7 @@ export function openConfirmDialog({ title, message, confirmLabel = 'ยืนย
     confirmDialog.appendChild(
       el(
         'div',
-        { class: 'dialog-header' },
+        { class: 'dialog-header', style: danger ? 'background:#b91c1c;border-bottom-color:#fca5a5;' : '' },
         el('h1', { id: 'confirm-dialog-title' }, title || 'ยืนยันการดำเนินการ')
       )
     );
