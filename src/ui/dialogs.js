@@ -34,6 +34,7 @@ let lightboxDialog = null;
 let detailDialog = null;
 let categoryDialog = null;
 let placeFormDialog = null;
+let pdfExportDialog = null;
 
 // =========================================================================
 // 1. Confirmation Dialog
@@ -920,4 +921,227 @@ export function openPlaceFormDialog({
   );
   placeFormDialog.appendChild(form);
   placeFormDialog.showModal();
+}
+
+// =========================================================================
+// 6. PDF Presentation Export Dialog (สำหรับนำเสนอในที่ประชุม)
+// =========================================================================
+export function openPdfExportDialog({ places, categoryById, logoUrl, filterSummary = '' }) {
+  if (!pdfExportDialog) {
+    pdfExportDialog = el('dialog', {
+      id: 'pdf-export-dialog',
+      closedby: 'any',
+      'aria-labelledby': 'pdf-export-title',
+    });
+    attachLightDismissFallback(pdfExportDialog);
+    document.body.appendChild(pdfExportDialog);
+  }
+
+  clearNode(pdfExportDialog);
+
+  const titleInput = el('input', {
+    type: 'text',
+    id: 'pdf-report-title',
+    required: true,
+    value: 'รายงานข้อมูลแผนที่และสถานที่สำคัญในพื้นที่ — สภ.บางปลาม้า',
+    autofocus: true,
+  });
+
+  const layoutSelect = el(
+    'select',
+    { id: 'pdf-layout-select' },
+    el('option', { value: 'table' }, '📋 แบบตารางสรุปรวม (A4 แนวนอน — เห็นครบหลายจุดต่อหน้า)'),
+    el('option', { value: 'cards' }, '🖼️ แบบการ์ดนำเสนอพร้อมภาพถ่ายสถานที่ (A4 — เหมาะฉายสไลด์ประชุม)')
+  );
+
+  const includeSummaryCb = el('input', { type: 'checkbox', checked: true });
+  const includePhotosCb = el('input', { type: 'checkbox', checked: true });
+
+  const form = el(
+    'form',
+    {
+      class: 'dialog-body',
+      onSubmit: (e) => {
+        e.preventDefault();
+        const printSheet = document.getElementById('print-sheet');
+        if (!printSheet) return;
+        clearNode(printSheet);
+
+        const nowText = formatThaiDateTime(new Date().toISOString());
+        const reportTitle = titleInput.value.trim() || 'รายงานข้อมูลแผนที่และสถานที่สำคัญ — สภ.บางปลาม้า';
+        const showSummary = includeSummaryCb.checked;
+        const showPhotos = includePhotosCb.checked;
+        const layout = layoutSelect.value;
+
+        printSheet.appendChild(
+          el(
+            'div',
+            { class: 'print-header' },
+            el('img', { src: logoUrl, alt: 'ตรา สภ.บางปลาม้า', class: 'print-logo' }),
+            el(
+              'div',
+              { class: 'print-title-block' },
+              el('h1', {}, reportTitle),
+              el(
+                'p',
+                {},
+                `สถานีตำรวจภูธรบางปลาม้า จังหวัดสุพรรณบุรี | จำนวน ${places.length} จุด | พิมพ์เมื่อ: ${nowText}${filterSummary ? ` | ${filterSummary}` : ''}`
+              )
+            )
+          )
+        );
+
+        if (showSummary) {
+          const catCounts = new Map();
+          for (const p of places) {
+            catCounts.set(p.categoryId, (catCounts.get(p.categoryId) || 0) + 1);
+          }
+          printSheet.appendChild(
+            el(
+              'div',
+              { class: 'print-cat-summary' },
+              Array.from(catCounts.entries()).map(([catId, cnt]) => {
+                const cat = categoryById[catId];
+                return el(
+                  'span',
+                  { class: 'print-cat-chip', style: `background:${cat?.color || '#2563eb'};` },
+                  `${cat?.icon || '📍'} ${cat?.name || 'ไม่ระบุ'}: ${cnt} จุด`
+                );
+              })
+            )
+          );
+        }
+
+        if (layout === 'cards') {
+          printSheet.appendChild(
+            el(
+              'div',
+              { class: 'print-cards-grid' },
+              places.map((p, idx) => {
+                const cat = categoryById[p.categoryId];
+                const photos = showPhotos && Array.isArray(p.photos) ? p.photos.slice(0, 3) : [];
+                return el(
+                  'article',
+                  { class: 'print-place-card' },
+                  el(
+                    'div',
+                    { class: 'print-place-card-head' },
+                    el('h2', { class: 'print-place-card-title' }, `${idx + 1}. ${p.name || '-'}`),
+                    el(
+                      'span',
+                      { class: 'print-cat-chip', style: `background:${cat?.color || '#2563eb'};` },
+                      `${cat?.icon || '📍'} ${cat?.name || '-'}`
+                    )
+                  ),
+                  el(
+                    'div',
+                    { class: 'print-place-card-meta' },
+                    p.subLayer ? el('div', {}, el('strong', {}, 'กลุ่มย่อย/เลเยอร์: '), p.subLayer) : null,
+                    el('div', {}, el('strong', {}, 'ตำบล/ที่อยู่: '), [p.subdistrict, p.address].filter(Boolean).join(' ') || '-'),
+                    p.contactInfo ? el('div', {}, el('strong', {}, 'ผู้รับผิดชอบ/ติดต่อ: '), p.contactInfo) : null,
+                    el('div', {}, el('strong', {}, 'พิกัด GPS: '), `${Number(p.lat).toFixed(5)}, ${Number(p.lng).toFixed(5)}`),
+                    p.description ? el('div', {}, el('strong', {}, 'รายละเอียด: '), p.description) : null
+                  ),
+                  photos.length
+                    ? el(
+                        'div',
+                        { class: 'print-place-photos' },
+                        photos.map((ph) => el('img', { src: ph.dataUrl, alt: ph.caption || p.name }))
+                      )
+                    : null
+                );
+              })
+            )
+          );
+        } else {
+          const cols = ['ลำดับ', 'ชื่อสถานที่ / จุด', 'หมวดหมู่ & เลเยอร์', 'ตำบล / ที่อยู่', 'พิกัด GPS', 'รายละเอียด / ผู้ติดต่อ'];
+          if (showPhotos) cols.push('ภาพถ่าย');
+          printSheet.appendChild(
+            el(
+              'table',
+              { class: 'print-table' },
+              el('thead', {}, el('tr', {}, cols.map((c) => el('th', {}, c)))),
+              el(
+                'tbody',
+                {},
+                places.map((p, idx) => {
+                  const cat = categoryById[p.categoryId];
+                  const photos = Array.isArray(p.photos) ? p.photos : [];
+                  const cells = [
+                    el('td', { style: 'text-align:center;' }, String(idx + 1)),
+                    el('td', { style: 'font-weight:700;' }, p.name || '-'),
+                    el('td', {}, `${cat?.icon || '📍'} ${cat?.name || '-'}${p.subLayer ? `\n(${p.subLayer})` : ''}`),
+                    el('td', {}, [p.subdistrict, p.address].filter(Boolean).join(' ') || '-'),
+                    el('td', {}, `${Number(p.lat).toFixed(5)}, ${Number(p.lng).toFixed(5)}`),
+                    el('td', {}, [p.description, p.contactInfo ? `ติดต่อ: ${p.contactInfo}` : ''].filter(Boolean).join(' | ') || '-'),
+                  ];
+                  if (showPhotos) {
+                    cells.push(
+                      el(
+                        'td',
+                        { style: 'text-align:center;' },
+                        photos.length
+                          ? el('img', { src: photos[0].dataUrl, alt: p.name, class: 'print-thumb' })
+                          : '-'
+                      )
+                    );
+                  }
+                  return el('tr', {}, cells);
+                })
+              )
+            )
+          );
+        }
+
+        pdfExportDialog.close();
+
+        const cleanup = () => {
+          clearNode(printSheet);
+          window.removeEventListener('afterprint', cleanup);
+        };
+        window.addEventListener('afterprint', cleanup);
+        setTimeout(() => window.print(), 80);
+      },
+    },
+    el(
+      'p',
+      { class: 'field-hint', style: 'margin:0 0 0.85rem;' },
+      `กำลังเตรียมส่งออกสถานที่ที่แสดงอยู่บนแผนที่จำนวน ${places.length} จุด (เมื่อหน้าต่างพิมพ์เปิดขึ้น ให้เลือกปลายทางเป็น "บันทึกเป็น PDF / Save as PDF")`
+    ),
+    el(
+      'div',
+      { class: 'field', style: 'margin-bottom:0.8rem;' },
+      el('label', { for: 'pdf-report-title' }, 'หัวข้อรายงานที่จะแสดงบนหัวกระดาษ'),
+      titleInput
+    ),
+    el(
+      'div',
+      { class: 'field', style: 'margin-bottom:0.8rem;' },
+      el('label', { for: 'pdf-layout-select' }, 'รูปแบบเอกสารนำเสนอ'),
+      layoutSelect
+    ),
+    el(
+      'div',
+      { style: 'display:flex;flex-direction:column;gap:0.45rem;margin-bottom:0.9rem;' },
+      el('label', { style: 'display:flex;align-items:center;gap:0.5rem;cursor:pointer;font-weight:600;' }, includeSummaryCb, 'แสดงแถบสรุปจำนวนจุดแยกตามหมวดหมู่'),
+      el('label', { style: 'display:flex;align-items:center;gap:0.5rem;cursor:pointer;font-weight:600;' }, includePhotosCb, 'แสดงภาพถ่ายสถานที่จริงในรายงาน (ถ้ามี)')
+    ),
+    el(
+      'div',
+      { class: 'dialog-footer' },
+      el('button', { type: 'button', class: 'btn btn-outline', onClick: () => pdfExportDialog.close() }, 'ยกเลิก'),
+      el('button', { type: 'submit', class: 'btn btn-pdf' }, '📄 สร้างไฟล์ PDF / พิมพ์')
+    )
+  );
+
+  pdfExportDialog.appendChild(
+    el(
+      'div',
+      { class: 'dialog-header' },
+      el('h1', { id: 'pdf-export-title' }, '📄 ส่งออกรายงาน PDF สำหรับนำเสนอในที่ประชุม'),
+      el('button', { type: 'button', class: 'dialog-close-btn', 'aria-label': 'ปิด', onClick: () => pdfExportDialog.close() }, '✕')
+    )
+  );
+  pdfExportDialog.appendChild(form);
+  pdfExportDialog.showModal();
 }

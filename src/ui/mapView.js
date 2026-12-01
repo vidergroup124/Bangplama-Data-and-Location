@@ -10,7 +10,9 @@ import {
   formatThaiDateTime,
 } from '../utils/helpers.js';
 import { exportPlacesToKml } from '../utils/kmlParser.js';
+import { openPdfExportDialog } from './dialogs.js';
 import { showToast } from './toast.js';
+import logoUrl from '../assets/logo-bangplama.jpg';
 
 function createPinIcon(color, iconText, hasPhotos) {
   const safeColor = color || '#2563eb';
@@ -265,6 +267,34 @@ export function renderMapView({
     '📊 ส่งออก Excel'
   );
 
+  const exportPdfBtn = el(
+    'button',
+    {
+      type: 'button',
+      class: 'btn btn-pdf btn-sm',
+      onClick: () => {
+        const filtered = getFilteredPlaces();
+        if (!filtered.length) {
+          showToast('ไม่มีรายการสถานที่สำหรับส่งออก PDF', 'info');
+          return;
+        }
+        const activeCats = categories.filter((c) => mapState.visibleCategoryIds.has(c.id));
+        const filterParts = [
+          activeCats.length < categories.length ? `หมวดหมู่: ${activeCats.map((c) => c.name).join(', ')}` : null,
+          mapState.subLayerFilter && mapState.subLayerFilter !== 'ALL' ? `เลเยอร์: ${mapState.subLayerFilter}` : null,
+          mapState.searchText ? `คำค้น: "${mapState.searchText}"` : null,
+        ].filter(Boolean);
+        openPdfExportDialog({
+          places: filtered,
+          categoryById,
+          logoUrl,
+          filterSummary: filterParts.join(' | '),
+        });
+      },
+    },
+    '📄 ส่งออก PDF นำเสนอ'
+  );
+
   const exportKmlBtn = el(
     'button',
     {
@@ -291,7 +321,7 @@ export function renderMapView({
       'div',
       { class: 'table-toolbar' },
       listHeaderTitle,
-      el('div', { style: 'display:flex;gap:0.45rem;flex-wrap:wrap;' }, exportExcelBtn, exportKmlBtn)
+      el('div', { style: 'display:flex;gap:0.45rem;flex-wrap:wrap;' }, exportPdfBtn, exportExcelBtn, exportKmlBtn)
     ),
     el(
       'div',
