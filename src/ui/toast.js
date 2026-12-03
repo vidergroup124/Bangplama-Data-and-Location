@@ -22,11 +22,6 @@ function announceForScreenReaders(message) {
 }
 
 export function showToast(message, type = 'info', durationMs = 4500) {
-  if (document.querySelector('dialog:modal')) {
-    announceForScreenReaders(message);
-    return;
-  }
-
   const region = document.getElementById('toast-region');
   if (!region) return;
 

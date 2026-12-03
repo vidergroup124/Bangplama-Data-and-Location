@@ -77,7 +77,7 @@ function isHeicFile(file) {
 }
 
 // บีบอัดภาพถ่ายสถานที่จริงด้วย Canvas (รองรับทั้ง JPG/PNG/WebP และแปลงไฟล์ HEIC/HEIF จาก iPhone/Mac อัตโนมัติ)
-export async function compressImageFile(file, maxDimension = 1000, quality = 0.74) {
+export async function compressImageFile(file, maxDimension = 800, quality = 0.68) {
   let sourceBlob = file;
   if (isHeicFile(file)) {
     try {

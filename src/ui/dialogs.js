@@ -810,29 +810,61 @@ export function openPlaceFormDialog({
 
   renderPhotoPreviews();
 
+  const formErrorBox = el('div', {
+    class: 'alert-banner error',
+    role: 'alert',
+    hidden: true,
+    style: 'margin-bottom:0.75rem;',
+  });
+
   const submitBtn = el(
     'button',
     { type: 'submit', class: 'btn btn-maroon' },
     isEdit ? '💾 บันทึกการแก้ไขจุดสถานที่' : '💾 บันทึกจุดสถานที่ใหม่'
   );
 
+  const showFormError = (msg, focusEl = null) => {
+    formErrorBox.textContent = `⚠️ ${msg}`;
+    formErrorBox.hidden = false;
+    formErrorBox.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    if (focusEl) focusEl.focus();
+  };
+
   const form = el(
     'form',
     {
       class: 'dialog-body',
+      novalidate: true,
       onSubmit: async (e) => {
         e.preventDefault();
+        formErrorBox.hidden = true;
+        formErrorBox.textContent = '';
+
+        if (!catSelect.value) {
+          showFormError('กรุณาเลือกหมวดหมู่แผนที่', catSelect);
+          return;
+        }
+        if (!nameInput.value.trim()) {
+          showFormError('กรุณากรอกชื่อสถานที่ / ชื่อจุด', nameInput);
+          return;
+        }
+
         const latestParsed = parseCoordinatesInput(coordsInput.value);
         if (!latestParsed || !isValidLatLng(latestParsed.lat, latestParsed.lng)) {
-          coordsInput.setCustomValidity('กรุณากรอกพิกัดในรูปแบบ "ละติจูด, ลองจิจูด" เช่น 14.3511, 100.0828');
-        } else {
-          coordsInput.setCustomValidity('');
-          parsedCoords = latestParsed;
+          showFormError('กรุณากรอกพิกัดในรูปแบบ "ละติจูด, ลองจิจูด" เช่น 14.3511, 100.0828 หรือกดปุ่มดึงพิกัด GPS', coordsInput);
+          return;
         }
-        if (!form.reportValidity()) return;
+        parsedCoords = latestParsed;
         const { lat, lng } = parsedCoords;
+
+        const totalPhotoBytes = photos.reduce((sum, p) => sum + (p.dataUrl?.length || 0), 0);
+        if (totalPhotoBytes > 880000) {
+          showFormError('ขนาดภาพถ่ายรวมกันใหญ่เกินไป กรุณาลดจำนวนภาพลง (แนะนำไม่เกิน 4-5 ภาพต่อจุด)');
+          return;
+        }
+
         submitBtn.disabled = true;
-        submitBtn.textContent = 'กำลังบันทึก...';
+        submitBtn.textContent = '⏳ กำลังบันทึกข้อมูล...';
         try {
           const saved = await dataService.savePlace(
             {
@@ -851,15 +883,24 @@ export function openPlaceFormDialog({
             categoryNameById
           );
           placeFormDialog.close();
-          showToast(isEdit ? `บันทึกการแก้ไข "${saved.name}" เรียบร้อย` : `เพิ่มจุด "${saved.name}" เรียบร้อย`, 'success');
+          showToast(
+            isEdit
+              ? `✅ บันทึกข้อมูล "${saved.name}" เรียบร้อยแล้ว`
+              : `✅ บันทึกข้อมูล "${saved.name}" ลงแผนที่เรียบร้อยแล้ว`,
+            'success',
+            5500
+          );
           onSaved?.(saved);
         } catch (err) {
-          showToast(err?.message || 'บันทึกข้อมูลไม่สำเร็จ', 'error');
+          const msg = err?.message || 'บันทึกข้อมูลไม่สำเร็จ กรุณาลองใหม่อีกครั้ง';
+          showFormError(msg);
+          showToast(msg, 'error');
           submitBtn.disabled = false;
           submitBtn.textContent = isEdit ? '💾 บันทึกการแก้ไขจุดสถานที่' : '💾 บันทึกจุดสถานที่ใหม่';
         }
       },
     },
+    formErrorBox,
     el(
       'div',
       { class: 'form-grid-2', style: 'margin-bottom:0.8rem;' },
