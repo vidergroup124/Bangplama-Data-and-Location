@@ -780,7 +780,7 @@ export function openPlaceFormDialog({
   const fileInput = el('input', {
     type: 'file',
     id: 'pf-photo-input',
-    accept: 'image/*',
+    accept: 'image/*,.heic,.heif',
     multiple: true,
     class: 'visually-hidden',
   });

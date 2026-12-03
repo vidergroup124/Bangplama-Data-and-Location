@@ -70,8 +70,29 @@ export async function sha256Hex(text) {
     .join('');
 }
 
-// บีบอัดภาพถ่ายสถานที่จริงด้วย Canvas เพื่อให้เก็บได้หลายภาพทั้ง LocalStorage และ Firestore
+function isHeicFile(file) {
+  const name = (file?.name || '').toLowerCase();
+  const type = (file?.type || '').toLowerCase();
+  return name.endsWith('.heic') || name.endsWith('.heif') || type === 'image/heic' || type === 'image/heif';
+}
+
+// บีบอัดภาพถ่ายสถานที่จริงด้วย Canvas (รองรับทั้ง JPG/PNG/WebP และแปลงไฟล์ HEIC/HEIF จาก iPhone/Mac อัตโนมัติ)
 export async function compressImageFile(file, maxDimension = 1000, quality = 0.74) {
+  let sourceBlob = file;
+  if (isHeicFile(file)) {
+    try {
+      const { default: heic2any } = await import('heic2any');
+      const converted = await heic2any({
+        blob: file,
+        toType: 'image/jpeg',
+        quality: 0.9,
+      });
+      sourceBlob = Array.isArray(converted) ? converted[0] : converted;
+    } catch (err) {
+      throw new Error(`ไม่สามารถแปลงไฟล์ HEIC (${file.name}) ได้: ${err?.message || 'รูปแบบไม่รองรับ'}`);
+    }
+  }
+
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onerror = () => reject(new Error(`ไม่สามารถอ่านไฟล์ ${file.name} ได้`));
@@ -99,7 +120,7 @@ export async function compressImageFile(file, maxDimension = 1000, quality = 0.7
         const dataUrl = canvas.toDataURL('image/jpeg', quality);
         resolve({
           id: `ph_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-          name: file.name,
+          name: file.name.replace(/\.(heic|heif)$/i, '.jpg'),
           caption: '',
           dataUrl,
           sizeBytes: Math.round((dataUrl.length * 3) / 4),
@@ -108,7 +129,7 @@ export async function compressImageFile(file, maxDimension = 1000, quality = 0.7
       };
       img.src = reader.result;
     };
-    reader.readAsDataURL(file);
+    reader.readAsDataURL(sourceBlob);
   });
 }
 
