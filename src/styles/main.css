@@ -1296,6 +1296,28 @@ dialog::backdrop {
   padding: 0.8rem 0.9rem;
 }
 
+.gps-status-box {
+  margin-top: 0.55rem;
+  padding: 0.55rem 0.75rem;
+  border-radius: var(--radius-sm);
+  background: var(--white);
+  border: 1px dashed var(--slate-300);
+  font-size: 0.84rem;
+  color: var(--slate-600);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.gps-status-box.captured {
+  background: var(--green-bg);
+  border: 1px solid #86efac;
+  color: var(--green);
+  font-weight: 600;
+}
+
 /* Photos Gallery & Editor */
 .photo-gallery-grid {
   display: grid;

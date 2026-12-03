@@ -600,27 +600,85 @@ export function openPlaceFormDialog({
   });
   descInput.value = place?.description || '';
 
-  const latInput = el('input', {
-    type: 'number',
-    id: 'pf-lat',
-    step: 'any',
+  const initialLat = place?.lat ?? defaultLatLng?.lat;
+  const initialLng = place?.lng ?? defaultLatLng?.lng;
+  let parsedCoords = isValidLatLng(Number(initialLat), Number(initialLng))
+    ? { lat: Number(initialLat), lng: Number(initialLng) }
+    : null;
+
+  const coordsInput = el('input', {
+    type: 'text',
+    id: 'pf-coords',
+    name: 'coords',
     required: true,
-    value: place?.lat ?? defaultLatLng?.lat ?? '',
-    placeholder: 'เช่น 14.351100',
-  });
-  const lngInput = el('input', {
-    type: 'number',
-    id: 'pf-lng',
-    step: 'any',
-    required: true,
-    value: place?.lng ?? defaultLatLng?.lng ?? '',
-    placeholder: 'เช่น 100.082800',
+    autocorrect: 'off',
+    autocapitalize: 'none',
+    spellcheck: 'false',
+    placeholder: 'ละติจูด, ลองจิจูด เช่น 14.351100, 100.082800 (หรือวางลิงก์ Google Maps)',
+    value: parsedCoords ? `${parsedCoords.lat}, ${parsedCoords.lng}` : '',
   });
 
-  const pasteCoordInput = el('input', {
-    type: 'text',
-    id: 'pf-paste-coord',
-    placeholder: 'วางลิงก์ Google Maps หรือพิกัด เช่น 14.3511, 100.0828 แล้วกดแปลง',
+  const gpsStatusBox = el('div', { class: 'gps-status-box', role: 'status' });
+
+  function renderGpsStatus() {
+    clearNode(gpsStatusBox);
+    if (parsedCoords && isValidLatLng(parsedCoords.lat, parsedCoords.lng)) {
+      gpsStatusBox.className = 'gps-status-box captured';
+      gpsStatusBox.appendChild(
+        el('span', {}, `📍 พิกัดพร้อมบันทึก: ${parsedCoords.lat.toFixed(6)}, ${parsedCoords.lng.toFixed(6)}`)
+      );
+      gpsStatusBox.appendChild(
+        el(
+          'div',
+          { style: 'display:flex;gap:0.4rem;' },
+          el(
+            'a',
+            {
+              href: buildGoogleMapsUrl(parsedCoords.lat, parsedCoords.lng),
+              target: '_blank',
+              rel: 'noopener noreferrer',
+              class: 'btn btn-outline btn-xs',
+            },
+            'เปิดแผนที่'
+          ),
+          el(
+            'button',
+            {
+              type: 'button',
+              class: 'btn btn-danger-outline btn-xs',
+              onClick: () => {
+                parsedCoords = null;
+                coordsInput.value = '';
+                coordsInput.setCustomValidity('');
+                renderGpsStatus();
+              },
+            },
+            'ล้างพิกัด'
+          )
+        )
+      );
+    } else {
+      gpsStatusBox.className = 'gps-status-box';
+      gpsStatusBox.textContent = coordsInput.value.trim()
+        ? '⚠️ รูปแบบพิกัดยังไม่ถูกต้อง กรุณากรอก "ละติจูด, ลองจิจูด" เช่น 14.3511, 100.0828'
+        : 'ยังไม่ได้ระบุพิกัดตำแหน่ง (กรอก "ละติจูด, ลองจิจูด" หรือกดปุ่มดึง GPS ด้านบน)';
+    }
+  }
+
+  coordsInput.addEventListener('input', () => {
+    coordsInput.setCustomValidity('');
+    parsedCoords = parseCoordinatesInput(coordsInput.value);
+    renderGpsStatus();
+  });
+
+  coordsInput.addEventListener('blur', () => {
+    const p = parseCoordinatesInput(coordsInput.value);
+    if (p) {
+      parsedCoords = p;
+      coordsInput.value = `${p.lat.toFixed(6)}, ${p.lng.toFixed(6)}`;
+      coordsInput.setCustomValidity('');
+      renderGpsStatus();
+    }
   });
 
   const gpsBtn = el(
@@ -637,10 +695,15 @@ export function openPlaceFormDialog({
         gpsBtn.textContent = '⏳ กำลังจับสัญญาณ GPS...';
         navigator.geolocation.getCurrentPosition(
           (pos) => {
-            latInput.value = pos.coords.latitude.toFixed(6);
-            lngInput.value = pos.coords.longitude.toFixed(6);
+            parsedCoords = {
+              lat: Number(pos.coords.latitude.toFixed(6)),
+              lng: Number(pos.coords.longitude.toFixed(6)),
+            };
+            coordsInput.value = `${parsedCoords.lat.toFixed(6)}, ${parsedCoords.lng.toFixed(6)}`;
+            coordsInput.setCustomValidity('');
             gpsBtn.disabled = false;
             gpsBtn.textContent = '📍 ดึงพิกัด GPS ปัจจุบัน';
+            renderGpsStatus();
             showToast('ดึงพิกัด GPS ปัจจุบันสำเร็จ', 'success');
           },
           (err) => {
@@ -655,25 +718,7 @@ export function openPlaceFormDialog({
     '📍 ดึงพิกัด GPS ปัจจุบัน'
   );
 
-  const parseBtn = el(
-    'button',
-    {
-      type: 'button',
-      class: 'btn btn-outline btn-sm',
-      onClick: () => {
-        const parsed = parseCoordinatesInput(pasteCoordInput.value);
-        if (!parsed) {
-          showToast('ไม่พบพิกัดในข้อความที่วาง กรุณาวางรูปแบบ "14.3511, 100.0828" หรือลิงก์ Google Maps', 'error');
-          return;
-        }
-        latInput.value = parsed.lat.toFixed(6);
-        lngInput.value = parsed.lng.toFixed(6);
-        pasteCoordInput.value = '';
-        showToast(`แปลงพิกัดสำเร็จ: ${parsed.lat.toFixed(5)}, ${parsed.lng.toFixed(5)}`, 'success');
-      },
-    },
-    '✨ แปลงพิกัด'
-  );
+  renderGpsStatus();
 
   // ส่วนอัปโหลดภาพถ่ายสถานที่จริง (ถ่ายเอง / เลือกจากเครื่อง)
   const photoPreviewList = el('div', { class: 'photo-edit-grid' });
@@ -777,13 +822,15 @@ export function openPlaceFormDialog({
       class: 'dialog-body',
       onSubmit: async (e) => {
         e.preventDefault();
-        if (!form.reportValidity()) return;
-        const lat = Number(latInput.value);
-        const lng = Number(lngInput.value);
-        if (!isValidLatLng(lat, lng)) {
-          showToast('กรุณากรอกพิกัดละติจูดและลองจิจูดให้ถูกต้อง', 'error');
-          return;
+        const latestParsed = parseCoordinatesInput(coordsInput.value);
+        if (!latestParsed || !isValidLatLng(latestParsed.lat, latestParsed.lng)) {
+          coordsInput.setCustomValidity('กรุณากรอกพิกัดในรูปแบบ "ละติจูด, ลองจิจูด" เช่น 14.3511, 100.0828');
+        } else {
+          coordsInput.setCustomValidity('');
+          parsedCoords = latestParsed;
         }
+        if (!form.reportValidity()) return;
+        const { lat, lng } = parsedCoords;
         submitBtn.disabled = true;
         submitBtn.textContent = 'กำลังบันทึก...';
         try {
@@ -838,21 +885,11 @@ export function openPlaceFormDialog({
       el(
         'div',
         { style: 'display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:0.5rem;margin-bottom:0.55rem;' },
-        el('strong', { style: 'font-size:0.92rem;color:#0c2647;' }, '📌 พิกัดตำแหน่งบนแผนที่ (Latitude / Longitude)'),
+        el('label', { for: 'pf-coords', style: 'font-size:0.92rem;font-weight:700;color:#0c2647;' }, '📌 พิกัดสถานที่ (ละติจูด, ลองจิจูด)', el('span', { class: 'req-star' }, '*')),
         gpsBtn
       ),
-      el(
-        'div',
-        { class: 'form-grid-2', style: 'margin-bottom:0.55rem;' },
-        el('div', { class: 'field' }, el('label', { for: 'pf-lat' }, 'ละติจูด (Lat)', el('span', { class: 'req-star' }, '*')), latInput),
-        el('div', { class: 'field' }, el('label', { for: 'pf-lng' }, 'ลองจิจูด (Lng)', el('span', { class: 'req-star' }, '*')), lngInput)
-      ),
-      el(
-        'div',
-        { style: 'display:flex;gap:0.5rem;align-items:center;' },
-        pasteCoordInput,
-        parseBtn
-      )
+      coordsInput,
+      gpsStatusBox
     ),
     el(
       'div',
