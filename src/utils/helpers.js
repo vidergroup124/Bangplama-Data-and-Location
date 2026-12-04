@@ -76,64 +76,89 @@ function isHeicFile(file) {
   return name.endsWith('.heic') || name.endsWith('.heif') || type === 'image/heic' || type === 'image/heif';
 }
 
-// บีบอัดภาพถ่ายสถานที่จริงด้วย Canvas (รองรับทั้ง JPG/PNG/WebP และแปลงไฟล์ HEIC/HEIF จาก iPhone/Mac อัตโนมัติ)
+function loadImageFromBlob(blob) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(blob);
+    const img = new Image();
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      resolve(img);
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      reject(new Error('เบราว์เซอร์ไม่สามารถถอดรหัสภาพนี้โดยตรงได้'));
+    };
+    img.src = url;
+  });
+}
+
+// บีบอัดภาพถ่ายสถานที่จริง (ใช้ ObjectURL / createImageBitmap เพื่อความเร็วบนมือถือ และใช้ heic2any เฉพาะเมื่อจำเป็น)
 export async function compressImageFile(file, maxDimension = 800, quality = 0.68) {
   let sourceBlob = file;
-  if (isHeicFile(file)) {
-    try {
-      const { default: heic2any } = await import('heic2any');
-      const converted = await heic2any({
-        blob: file,
-        toType: 'image/jpeg',
-        quality: 0.9,
-      });
-      sourceBlob = Array.isArray(converted) ? converted[0] : converted;
-    } catch (err) {
-      throw new Error(`ไม่สามารถแปลงไฟล์ HEIC (${file.name}) ได้: ${err?.message || 'รูปแบบไม่รองรับ'}`);
+  let img = null;
+
+  // 1) ลองถอดรหัสด้วยเบราว์เซอร์โดยตรงก่อน (เร็วมากและไม่กินแรมบน iPhone/Android)
+  try {
+    img = await loadImageFromBlob(sourceBlob);
+  } catch {
+    // 2) หากถอดรหัสไม่ได้และเป็นไฟล์ HEIC/HEIF (เช่น Chrome บน Mac) จึงค่อยแปลงด้วย heic2any
+    if (isHeicFile(file)) {
+      try {
+        const { default: heic2any } = await import('heic2any');
+        const converted = await heic2any({
+          blob: file,
+          toType: 'image/jpeg',
+          quality: 0.85,
+        });
+        sourceBlob = Array.isArray(converted) ? converted[0] : converted;
+        img = await loadImageFromBlob(sourceBlob);
+      } catch (err) {
+        throw new Error(`ไม่สามารถแปลงไฟล์ HEIC (${file.name}) ได้: ${err?.message || 'รูปแบบไม่รองรับ'}`);
+      }
+    } else {
+      throw new Error(`ไฟล์ ${file.name} ไม่ใช่รูปภาพที่รองรับ`);
     }
   }
 
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onerror = () => reject(new Error(`ไม่สามารถอ่านไฟล์ ${file.name} ได้`));
-    reader.onload = () => {
-      const img = new Image();
-      img.onerror = () => reject(new Error(`ไฟล์ ${file.name} ไม่ใช่รูปภาพที่รองรับ`));
-      img.onload = () => {
-        let { width, height } = img;
-        if (width > maxDimension || height > maxDimension) {
-          if (width >= height) {
-            height = Math.round((height * maxDimension) / width);
-            width = maxDimension;
-          } else {
-            width = Math.round((width * maxDimension) / height);
-            height = maxDimension;
-          }
-        }
-        const canvas = document.createElement('canvas');
-        canvas.width = width;
-        canvas.height = height;
-        const ctx = canvas.getContext('2d');
-        ctx.fillStyle = '#ffffff';
-        ctx.fillRect(0, 0, width, height);
-        ctx.drawImage(img, 0, 0, width, height);
-        let dataUrl = canvas.toDataURL('image/jpeg', quality);
-        if (dataUrl.length > 580000) {
-          dataUrl = canvas.toDataURL('image/jpeg', 0.48);
-        }
-        resolve({
-          id: `ph_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-          name: file.name.replace(/\.(heic|heif)$/i, '.jpg').slice(0, 200),
-          caption: '',
-          dataUrl,
-          sizeBytes: Math.round((dataUrl.length * 3) / 4),
-          uploadedAt: new Date().toISOString(),
-        });
-      };
-      img.src = reader.result;
-    };
-    reader.readAsDataURL(sourceBlob);
-  });
+  let { naturalWidth: width, naturalHeight: height } = img;
+  if (!width || !height) {
+    width = img.width;
+    height = img.height;
+  }
+  if (width > maxDimension || height > maxDimension) {
+    if (width >= height) {
+      height = Math.round((height * maxDimension) / width);
+      width = maxDimension;
+    } else {
+      width = Math.round((width * maxDimension) / height);
+      height = maxDimension;
+    }
+  }
+
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, width, height);
+  ctx.drawImage(img, 0, 0, width, height);
+
+  let dataUrl = canvas.toDataURL('image/jpeg', quality);
+  if (dataUrl.length > 580000) {
+    dataUrl = canvas.toDataURL('image/jpeg', 0.48);
+  }
+  // คืนหน่วยความจำ Canvas ทันที (สำคัญมากบน iPhone)
+  canvas.width = 0;
+  canvas.height = 0;
+
+  return {
+    id: `ph_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+    name: (file.name || 'photo.jpg').replace(/\.(heic|heif)$/i, '.jpg').slice(0, 200),
+    caption: '',
+    dataUrl,
+    sizeBytes: Math.round((dataUrl.length * 3) / 4),
+    uploadedAt: new Date().toISOString(),
+  };
 }
 
 // แปลงพิกัดจากข้อความหรือลิงก์ Google Maps เช่น "14.3511, 100.0828" หรือ ".../@14.3511,100.0828,15z"

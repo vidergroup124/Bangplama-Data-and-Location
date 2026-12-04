@@ -795,8 +795,11 @@ export function openPlaceFormDialog({
       return;
     }
     const chosen = files.slice(0, remaining);
-    photoStatusText.textContent = '⏳ กำลังบีบอัดและเตรียมภาพถ่าย...';
-    for (const f of chosen) {
+    submitBtn.disabled = true;
+    for (let i = 0; i < chosen.length; i += 1) {
+      const f = chosen[i];
+      photoStatusText.textContent = `⏳ กำลังเตรียมภาพที่ ${i + 1}/${chosen.length}...`;
+      await new Promise((r) => setTimeout(r, 16));
       try {
         const compressed = await compressImageFile(f);
         photos.push(compressed);
@@ -804,6 +807,7 @@ export function openPlaceFormDialog({
         showToast(err?.message || `อ่านไฟล์ ${f.name} ไม่สำเร็จ`, 'error');
       }
     }
+    submitBtn.disabled = false;
     fileInput.value = '';
     renderPhotoPreviews();
   });
