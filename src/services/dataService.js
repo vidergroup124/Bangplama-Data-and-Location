@@ -226,6 +226,7 @@ class DataService {
           position: officer.position || '-',
           phone: officer.phone || phone,
           phoneDisplay: officer.phoneDisplay || formatPhone(phone),
+          missingOfficerDoc: !snap.exists(),
         };
         callback(this.currentUser);
       } catch (err) {
