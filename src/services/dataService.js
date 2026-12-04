@@ -686,10 +686,21 @@ class DataService {
       try {
         await setDoc(doc(this.db, 'map_places', id), record, { merge: true });
       } catch (err) {
-        const reason = err?.code === 'permission-denied'
-          ? `ไม่มีสิทธิ์บันทึกข้อมูลใน Firestore (บัญชี: ${actor.username} / ${actor.role}) — กรุณาให้แอดมิน (bangplama001) กด "ซิงค์ข้อมูลตั้งต้นขึ้น Firebase" ในหน้าแอดมิน 1 ครั้ง หรือลองออกจากระบบแล้วเข้าใหม่`
-          : err?.message || 'บันทึกจุดสถานที่ลง Firestore ไม่สำเร็จ';
-        throw new Error(reason);
+        if (err?.code === 'permission-denied') {
+          let diag = `บัญชี: ${actor.username} (${actor.role})`;
+          if (actor.role === 'officer') {
+            try {
+              const offSnap = await getDoc(doc(this.db, 'officers', actor.username));
+              diag += offSnap.exists()
+                ? ` | สถานะใน Firestore: active=${offSnap.data()?.active}`
+                : ' | ❌ ไม่พบรายชื่อใน Firestore (แอดมินต้องกดปุ่ม "☁️ ซิงค์ข้อมูลตั้งต้นขึ้น Firebase" ในหน้าแอดมินก่อน)';
+            } catch {
+              diag += ' | อ่านสิทธิ์ตำรวจไม่สำเร็จ';
+            }
+          }
+          throw new Error(`ไม่มีสิทธิ์บันทึกข้อมูลใน Firestore [${diag}]`);
+        }
+        throw new Error(err?.message || 'บันทึกจุดสถานที่ลง Firestore ไม่สำเร็จ');
       }
     }
 
