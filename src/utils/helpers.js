@@ -117,10 +117,13 @@ export async function compressImageFile(file, maxDimension = 800, quality = 0.68
         ctx.fillStyle = '#ffffff';
         ctx.fillRect(0, 0, width, height);
         ctx.drawImage(img, 0, 0, width, height);
-        const dataUrl = canvas.toDataURL('image/jpeg', quality);
+        let dataUrl = canvas.toDataURL('image/jpeg', quality);
+        if (dataUrl.length > 580000) {
+          dataUrl = canvas.toDataURL('image/jpeg', 0.48);
+        }
         resolve({
           id: `ph_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-          name: file.name.replace(/\.(heic|heif)$/i, '.jpg'),
+          name: file.name.replace(/\.(heic|heif)$/i, '.jpg').slice(0, 200),
           caption: '',
           dataUrl,
           sizeBytes: Math.round((dataUrl.length * 3) / 4),

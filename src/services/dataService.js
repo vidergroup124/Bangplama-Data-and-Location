@@ -682,20 +682,32 @@ class DataService {
       }
       this._notifyLocal('places', list);
     } else {
-      await setDoc(doc(this.db, 'map_places', id), record, { merge: true });
+      try {
+        await setDoc(doc(this.db, 'map_places', id), record, { merge: true });
+      } catch (err) {
+        const reason = err?.code === 'permission-denied'
+          ? `ไม่มีสิทธิ์บันทึกข้อมูลใน Firestore (บัญชี: ${actor.username} / ${actor.role}) — กรุณาให้แอดมิน (bangplama001) กด "ซิงค์ข้อมูลตั้งต้นขึ้น Firebase" ในหน้าแอดมิน 1 ครั้ง หรือลองออกจากระบบแล้วเข้าใหม่`
+          : err?.message || 'บันทึกจุดสถานที่ลง Firestore ไม่สำเร็จ';
+        throw new Error(reason);
+      }
     }
 
     const diff = isEdit ? diffPlaceRecords(existingPlace, record, categoryNameById) : null;
-    await this._writeAuditLog({
-      action: isEdit ? 'PLACE_UPDATE' : 'PLACE_CREATE',
-      targetType: 'place',
-      targetId: id,
-      targetName: record.name,
-      summary: isEdit
-        ? diff.summary
-        : `เพิ่มจุดสถานที่ใหม่ในหมวด "${categoryNameById[categoryId] || categoryId}" (${record.lat}, ${record.lng})${photos.length ? ` พร้อมภาพถ่าย ${photos.length} ภาพ` : ''}`,
-      previousSnapshot: isEdit ? existingPlace : null,
-    });
+    try {
+      await this._writeAuditLog({
+        action: isEdit ? 'PLACE_UPDATE' : 'PLACE_CREATE',
+        targetType: 'place',
+        targetId: id,
+        targetName: record.name,
+        summary: isEdit
+          ? diff.summary
+          : `เพิ่มจุดสถานที่ใหม่ในหมวด "${categoryNameById[categoryId] || categoryId}" (${record.lat}, ${record.lng})${photos.length ? ` พร้อมภาพถ่าย ${photos.length} ภาพ` : ''}`,
+        previousSnapshot: isEdit ? existingPlace : null,
+      });
+    } catch (err) {
+      console.error('Audit log error after savePlace:', err);
+      throw new Error(`บันทึกจุดสถานที่แล้ว แต่บันทึกประวัติไม่สำเร็จ: ${err?.message || err}`);
+    }
 
     return record;
   }
