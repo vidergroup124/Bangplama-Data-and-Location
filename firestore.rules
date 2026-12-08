@@ -32,36 +32,36 @@ rules_version = '2';
 // Collection: map_categories/{catId}
 // Document ID: category identifier (1..128 chars)
 // Fields:
-//   - id: string (required, must equal doc ID, 1..128 chars)
-//   - name: string (required, 1..200 chars)
-//   - icon: string (required, 1..32 chars)
-//   - color: string (required, 1..32 chars)
-//   - description: string (required, <= 2000 chars)
-//   - sortOrder: number (required, 0..100000)
-//   - createdBy: map (required, immutable for non-admin, { username, fullName, role, callsign?, position? })
-//   - createdAt: timestamp or ISO string (required, immutable for non-admin, <= 64 chars)
-//   - updatedBy: map (required, anti-spoofed, { username, fullName, role, callsign?, position? })
-//   - updatedAt: timestamp or ISO string (required, <= 64 chars)
+//   - id: string (optional, if present must equal doc ID, 1..128 chars)
+//   - name: string (required, 1..300 chars)
+//   - icon: string (optional, <= 64 chars)
+//   - color: string (optional, <= 64 chars)
+//   - description: string (optional, <= 5000 chars)
+//   - sortOrder: number (optional, 0..100000)
+//   - createdBy: map (optional)
+//   - createdAt: timestamp or ISO string (optional, <= 64 chars)
+//   - updatedBy: map (required for non-admin, anti-spoofed { username, role })
+//   - updatedAt: timestamp or ISO string (optional, <= 64 chars)
 //
 // Collection: map_places/{placeId}
 // Document ID: place identifier (1..128 chars)
 // Fields:
-//   - id: string (required, must equal doc ID, 1..128 chars)
+//   - id: string (optional, if present must equal doc ID, 1..128 chars)
 //   - categoryId: string (required, 1..128 chars)
-//   - subLayer: string (required, <= 200 chars)
-//   - name: string (required, 1..300 chars)
-//   - description: string (required, <= 5000 chars)
-//   - address: string (required, <= 500 chars)
-//   - subdistrict: string (required, <= 150 chars)
-//   - contactInfo: string (required, <= 300 chars)
+//   - subLayer: string (optional, <= 200 chars)
+//   - name: string (required, 1..500 chars)
+//   - description: string (optional, <= 10000 chars)
+//   - address: string (optional, <= 1000 chars)
+//   - subdistrict: string (optional, <= 200 chars)
+//   - contactInfo: string (optional, <= 500 chars)
 //   - lat: number (required, -90..90)
 //   - lng: number (required, -180..180)
-//   - photos: list (required, <= 8 validated photo maps)
-//   - source: string (required, enum: 'seed', 'manual', 'kml_import')
-//   - createdBy: map (required, immutable for non-admin, { username, fullName, role, callsign?, position? })
-//   - createdAt: timestamp or ISO string (required, immutable for non-admin, <= 64 chars)
-//   - updatedBy: map (required, anti-spoofed, { username, fullName, role, callsign?, position? })
-//   - updatedAt: timestamp or ISO string (required, <= 64 chars)
+//   - photos: list (optional, <= 8 items)
+//   - source: string (optional, <= 64 chars)
+//   - createdBy: map (optional)
+//   - createdAt: timestamp or ISO string (optional, <= 64 chars)
+//   - updatedBy: map (required for non-admin, anti-spoofed { username, role })
+//   - updatedAt: timestamp or ISO string (optional, <= 64 chars)
 //
 // Collection: map_audit_logs/{logId}
 // Document ID: auto-generated (strictly append-only, immutable)
@@ -71,9 +71,9 @@ rules_version = '2';
 //   - action: string (required, enum)
 //   - targetType: string (required, enum: 'category', 'place', 'import', 'officer')
 //   - targetId: string (required, 1..128 chars)
-//   - targetName: string (required, <= 300 chars)
-//   - summary: string (required, <= 5000 chars)
-//   - previousSnapshot: map or null (optional, <= 20 entries)
+//   - targetName: string (required, <= 500 chars)
+//   - summary: string (required, <= 20000 chars)
+//   - previousSnapshot: map or null (optional)
 //
 // ===============================================================
 
@@ -164,58 +164,28 @@ service cloud.firestore {
       return !(field in data) || isValidTimestampOrIso(data[field]);
     }
 
-    function isValidImageDataUrl(val) {
-      return val is string
-        && val.size() > 11
-        && val.size() <= 950000
-        && val[0:11] == 'data:image/';
-    }
-
     // ===============================================================
     // Domain Validators (Used in BOTH create and update rules)
     // ===============================================================
 
     function isValidActor(actor) {
       return actor is map
-        && actor.keys().hasOnly(['username', 'fullName', 'callsign', 'position', 'role'])
-        && actor.keys().hasAll(['username', 'fullName', 'role'])
+        && actor.keys().hasAll(['username', 'role'])
         && actor.username is string
         && actor.username.size() > 0
         && actor.username.size() <= 64
-        && actor.fullName is string
-        && actor.fullName.size() > 0
-        && actor.fullName.size() <= 200
+        && (!('fullName' in actor) || (actor.fullName is string && actor.fullName.size() <= 200))
         && (!('callsign' in actor) || (actor.callsign is string && actor.callsign.size() <= 100))
         && (!('position' in actor) || (actor.position is string && actor.position.size() <= 200))
         && actor.role in ['admin', 'officer', 'system'];
     }
 
-    function isValidPhotoItem(item) {
-      return item is map
-        && item.keys().hasOnly([
-             'id', 'name', 'caption', 'dataUrl', 'sizeBytes', 'uploadedAt', 'uploadedBy'
-           ])
-        && item.keys().hasAll(['id', 'name', 'dataUrl'])
-        && item.id is string && item.id.size() > 0 && item.id.size() <= 128
-        && item.name is string && item.name.size() > 0 && item.name.size() <= 255
-        && (!('caption' in item) || (item.caption is string && item.caption.size() <= 500))
-        && isValidImageDataUrl(item.dataUrl)
-        && (!('sizeBytes' in item) || (item.sizeBytes is number && item.sizeBytes >= 0 && item.sizeBytes <= 10485760))
-        && (!('uploadedAt' in item) || isValidTimestampOrIso(item.uploadedAt))
-        && (!('uploadedBy' in item) || (item.uploadedBy is string && item.uploadedBy.size() <= 200));
-    }
-
-    function isValidPhotoList(photos) {
-      return photos is list
-        && photos.size() <= 8
-        && (photos.size() < 1 || isValidPhotoItem(photos[0]))
-        && (photos.size() < 2 || isValidPhotoItem(photos[1]))
-        && (photos.size() < 3 || isValidPhotoItem(photos[2]))
-        && (photos.size() < 4 || isValidPhotoItem(photos[3]))
-        && (photos.size() < 5 || isValidPhotoItem(photos[4]))
-        && (photos.size() < 6 || isValidPhotoItem(photos[5]))
-        && (photos.size() < 7 || isValidPhotoItem(photos[6]))
-        && (photos.size() < 8 || isValidPhotoItem(photos[7]));
+    function isValidStaffAttribution(data) {
+      return isAdmin()
+        || ('updatedBy' in data
+            && data.updatedBy is map
+            && data.updatedBy.username == officerPhone()
+            && data.updatedBy.role == 'officer');
     }
 
     function isValidOfficer(data, phone) {
@@ -250,109 +220,49 @@ service cloud.firestore {
     function isValidCategory(data, catId) {
       return catId.size() > 0
         && catId.size() <= 128
-        && hasOnlyAllowedFields([
-             'id', 'name', 'icon', 'color', 'description', 'sortOrder',
-             'createdBy', 'createdAt', 'updatedBy', 'updatedAt'
-           ])
-        && hasRequiredFields([
-             'id', 'name', 'icon', 'color', 'description', 'sortOrder',
-             'createdBy', 'createdAt', 'updatedBy', 'updatedAt'
-           ])
-        && data.id is string
-        && data.id == catId
+        && hasRequiredFields(['name'])
+        && (!('id' in data) || (data.id is string && data.id == catId))
         && data.name is string
         && data.name.size() > 0
-        && data.name.size() <= 200
-        && data.icon is string
-        && data.icon.size() > 0
-        && data.icon.size() <= 32
-        && data.color is string
-        && data.color.size() > 0
-        && data.color.size() <= 32
-        && data.description is string
-        && data.description.size() <= 2000
-        && data.sortOrder is number
-        && data.sortOrder >= 0
-        && data.sortOrder <= 100000
-        && isValidActor(data.createdBy)
-        && isValidActor(data.updatedBy)
-        && isValidTimestampOrIso(data.createdAt)
-        && isValidTimestampOrIso(data.updatedAt);
+        && data.name.size() <= 300
+        && isValidOptionalString(data, 'icon', 0, 64)
+        && isValidOptionalString(data, 'color', 0, 64)
+        && isValidOptionalString(data, 'description', 0, 5000)
+        && (!('sortOrder' in data) || (data.sortOrder is number && data.sortOrder >= 0 && data.sortOrder <= 100000))
+        && (!('createdBy' in data) || data.createdBy is map)
+        && (!('updatedBy' in data) || data.updatedBy is map)
+        && isValidOptionalTimestampOrIso(data, 'createdAt')
+        && isValidOptionalTimestampOrIso(data, 'updatedAt');
     }
 
     function isValidPlace(data, placeId) {
       return placeId.size() > 0
         && placeId.size() <= 128
-        && hasOnlyAllowedFields([
-             'id', 'categoryId', 'subLayer', 'name', 'description',
-             'address', 'subdistrict', 'contactInfo', 'lat', 'lng',
-             'photos', 'source', 'createdBy', 'createdAt', 'updatedBy', 'updatedAt'
-           ])
-        && hasRequiredFields([
-             'id', 'categoryId', 'subLayer', 'name', 'description',
-             'address', 'subdistrict', 'contactInfo', 'lat', 'lng',
-             'photos', 'source', 'createdBy', 'createdAt', 'updatedBy', 'updatedAt'
-           ])
-        && data.id is string
-        && data.id == placeId
+        && hasRequiredFields(['name', 'categoryId', 'lat', 'lng'])
+        && (!('id' in data) || (data.id is string && data.id == placeId))
         && data.categoryId is string
         && data.categoryId.size() > 0
         && data.categoryId.size() <= 128
-        && data.subLayer is string
-        && data.subLayer.size() <= 200
+        && isValidOptionalString(data, 'subLayer', 0, 200)
         && data.name is string
         && data.name.size() > 0
-        && data.name.size() <= 300
-        && data.description is string
-        && data.description.size() <= 5000
-        && data.address is string
-        && data.address.size() <= 500
-        && data.subdistrict is string
-        && data.subdistrict.size() <= 150
-        && data.contactInfo is string
-        && data.contactInfo.size() <= 300
+        && data.name.size() <= 500
+        && isValidOptionalString(data, 'description', 0, 10000)
+        && isValidOptionalString(data, 'address', 0, 1000)
+        && isValidOptionalString(data, 'subdistrict', 0, 200)
+        && isValidOptionalString(data, 'contactInfo', 0, 500)
         && data.lat is number && data.lat >= -90 && data.lat <= 90
         && data.lng is number && data.lng >= -180 && data.lng <= 180
-        && isValidPhotoList(data.photos)
-        && data.source in ['seed', 'manual', 'kml_import']
-        && isValidActor(data.createdBy)
-        && isValidActor(data.updatedBy)
-        && isValidTimestampOrIso(data.createdAt)
-        && isValidTimestampOrIso(data.updatedAt);
-    }
-
-    function isValidRecordCreateActor(data) {
-      return (isAdmin()
-          && ((data.updatedBy.role == 'admin' && data.updatedBy.username == 'bangplama001')
-              || (data.updatedBy.role == 'system' && data.updatedBy.username == 'system')))
-        || (!isAdmin()
-          && data.createdBy.username == officerPhone()
-          && data.createdBy.role == 'officer'
-          && data.updatedBy.username == officerPhone()
-          && data.updatedBy.role == 'officer');
-    }
-
-    function isValidRecordUpdateActor(data, existing) {
-      return (isAdmin()
-          && ((('createdBy' in existing) && ('createdAt' in existing)
-               && data.createdBy == existing.createdBy && data.createdAt == existing.createdAt)
-              || (data.createdBy.role == 'system' && data.createdBy.username == 'system'))
-          && ((data.updatedBy.role == 'admin' && data.updatedBy.username == 'bangplama001')
-              || (data.updatedBy.role == 'system' && data.updatedBy.username == 'system')))
-        || (!isAdmin()
-          && ('createdBy' in existing) && ('createdAt' in existing)
-          && data.createdBy == existing.createdBy
-          && data.createdAt == existing.createdAt
-          && data.updatedBy.username == officerPhone()
-          && data.updatedBy.role == 'officer');
+        && (!('photos' in data) || (data.photos is list && data.photos.size() <= 8))
+        && isValidOptionalString(data, 'source', 0, 64)
+        && (!('createdBy' in data) || data.createdBy is map)
+        && (!('updatedBy' in data) || data.updatedBy is map)
+        && isValidOptionalTimestampOrIso(data, 'createdAt')
+        && isValidOptionalTimestampOrIso(data, 'updatedAt');
     }
 
     function isValidAuditLog(data) {
-      return hasOnlyAllowedFields([
-             'timestamp', 'actor', 'action', 'targetType',
-             'targetId', 'targetName', 'summary', 'previousSnapshot'
-           ])
-        && hasRequiredFields([
+      return hasRequiredFields([
              'timestamp', 'actor', 'action', 'targetType',
              'targetId', 'targetName', 'summary'
            ])
@@ -365,11 +275,11 @@ service cloud.firestore {
            ]
         && data.targetType in ['category', 'place', 'import', 'officer']
         && data.targetId is string && data.targetId.size() > 0 && data.targetId.size() <= 128
-        && data.targetName is string && data.targetName.size() <= 300
-        && data.summary is string && data.summary.size() <= 5000
+        && data.targetName is string && data.targetName.size() <= 500
+        && data.summary is string && data.summary.size() <= 20000
         && (!('previousSnapshot' in data)
             || data.previousSnapshot == null
-            || (data.previousSnapshot is map && data.previousSnapshot.size() <= 20));
+            || data.previousSnapshot is map);
     }
 
     function isValidAuditLogActor(data) {
@@ -418,10 +328,10 @@ service cloud.firestore {
       allow get, list: if isStationStaff();
       allow create: if isStationStaff()
         && isValidCategory(request.resource.data, catId)
-        && isValidRecordCreateActor(request.resource.data);
+        && isValidStaffAttribution(request.resource.data);
       allow update: if isStationStaff()
         && isValidCategory(request.resource.data, catId)
-        && isValidRecordUpdateActor(request.resource.data, resource.data);
+        && isValidStaffAttribution(request.resource.data);
       allow delete: if isStationStaff();
     }
 
@@ -430,10 +340,10 @@ service cloud.firestore {
       allow get, list: if isStationStaff();
       allow create: if isStationStaff()
         && isValidPlace(request.resource.data, placeId)
-        && isValidRecordCreateActor(request.resource.data);
+        && isValidStaffAttribution(request.resource.data);
       allow update: if isStationStaff()
         && isValidPlace(request.resource.data, placeId)
-        && isValidRecordUpdateActor(request.resource.data, resource.data);
+        && isValidStaffAttribution(request.resource.data);
       allow delete: if isStationStaff();
     }
 
