@@ -93,7 +93,7 @@ function loadImageFromBlob(blob) {
 }
 
 // บีบอัดภาพถ่ายสถานที่จริง (ใช้ createImageBitmap ย่อขนาดระดับฮาร์ดแวร์บนมือถือเพื่อไม่ให้ค้าง)
-export async function compressImageFile(file, maxDimension = 800, quality = 0.68) {
+export async function compressImageFile(file, maxDimension = 720, quality = 0.62) {
   let sourceBlob = file;
   let img = null;
   let bitmap = null;
@@ -188,6 +188,64 @@ export async function compressImageFile(file, maxDimension = 800, quality = 0.68
     sizeBytes: Math.round((dataUrl.length * 3) / 4),
     uploadedAt: new Date().toISOString(),
   };
+}
+
+// ย่อขนาด dataUrl เพิ่มเติมอัตโนมัติเมื่อรวมหลายภาพแล้วใกล้เกินลิมิต Firestore (1 MB)
+export async function shrinkPhotosToFit(photos, maxTotalChars = 820000) {
+  let total = photos.reduce((sum, p) => sum + (p.dataUrl?.length || 0), 0);
+  if (total <= maxTotalChars) return photos;
+
+  const passes = [
+    { maxDim: 600, quality: 0.52 },
+    { maxDim: 480, quality: 0.45 },
+  ];
+
+  let current = photos.map((p) => ({ ...p }));
+  for (const pass of passes) {
+    for (let i = 0; i < current.length; i += 1) {
+      const ph = current[i];
+      if (!ph?.dataUrl) continue;
+      const img = await new Promise((resolve, reject) => {
+        const image = new Image();
+        image.onload = () => resolve(image);
+        image.onerror = reject;
+        image.src = ph.dataUrl;
+      }).catch(() => null);
+      if (!img) continue;
+
+      let w = img.naturalWidth || img.width;
+      let h = img.naturalHeight || img.height;
+      if (w > pass.maxDim || h > pass.maxDim) {
+        if (w >= h) {
+          h = Math.round((h * pass.maxDim) / w);
+          w = pass.maxDim;
+        } else {
+          w = Math.round((w * pass.maxDim) / h);
+          h = pass.maxDim;
+        }
+      }
+      const canvas = document.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, w, h);
+      ctx.drawImage(img, 0, 0, w, h);
+      const nextUrl = canvas.toDataURL('image/jpeg', pass.quality);
+      canvas.width = 0;
+      canvas.height = 0;
+      if (nextUrl.length < ph.dataUrl.length) {
+        current[i] = {
+          ...ph,
+          dataUrl: nextUrl,
+          sizeBytes: Math.round((nextUrl.length * 3) / 4),
+        };
+      }
+    }
+    total = current.reduce((sum, p) => sum + (p.dataUrl?.length || 0), 0);
+    if (total <= maxTotalChars) break;
+  }
+  return current;
 }
 
 // แปลงพิกัดจากข้อความหรือลิงก์ Google Maps เช่น "14.3511, 100.0828" หรือ ".../@14.3511,100.0828,15z"

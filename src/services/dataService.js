@@ -687,12 +687,13 @@ class DataService {
         await setDoc(doc(this.db, 'map_places', id), record, { merge: true });
       } catch (err) {
         if (err?.code === 'permission-denied') {
-          let diag = `บัญชี: ${actor.username} (${actor.role})`;
+          const maxImgLen = photos.reduce((m, p) => Math.max(m, p.dataUrl?.length || 0), 0);
+          let diag = `บัญชี: ${actor.username} (${actor.role}) | photos=${photos.length} maxImg=${maxImgLen}`;
           if (actor.role === 'officer') {
             try {
               const offSnap = await getDoc(doc(this.db, 'officers', actor.username));
               diag += offSnap.exists()
-                ? ` | สถานะใน Firestore: active=${offSnap.data()?.active}`
+                ? ` | active=${offSnap.data()?.active}`
                 : ' | ❌ ไม่พบรายชื่อใน Firestore (แอดมินต้องกดปุ่ม "☁️ ซิงค์ข้อมูลตั้งต้นขึ้น Firebase" ในหน้าแอดมินก่อน)';
             } catch {
               diag += ' | อ่านสิทธิ์ตำรวจไม่สำเร็จ';

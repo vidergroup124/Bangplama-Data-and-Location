@@ -4,6 +4,7 @@ import {
   clearNode,
   formatThaiDateTime,
   compressImageFile,
+  shrinkPhotosToFit,
   parseCoordinatesInput,
   buildGoogleMapsUrl,
   isValidLatLng,
@@ -862,14 +863,22 @@ export function openPlaceFormDialog({
         parsedCoords = latestParsed;
         const { lat, lng } = parsedCoords;
 
+        submitBtn.disabled = true;
+        submitBtn.textContent = '⏳ กำลังเตรียมและบันทึกข้อมูล...';
+
+        let photosToSave = photos;
         const totalPhotoBytes = photos.reduce((sum, p) => sum + (p.dataUrl?.length || 0), 0);
-        if (totalPhotoBytes > 880000) {
-          showFormError('ขนาดภาพถ่ายรวมกันใหญ่เกินไป กรุณาลดจำนวนภาพลง (แนะนำไม่เกิน 4-5 ภาพต่อจุด)');
-          return;
+        if (totalPhotoBytes > 820000) {
+          photosToSave = await shrinkPhotosToFit(photos, 820000);
+          const afterBytes = photosToSave.reduce((sum, p) => sum + (p.dataUrl?.length || 0), 0);
+          if (afterBytes > 880000) {
+            submitBtn.disabled = false;
+            submitBtn.textContent = isEdit ? '💾 บันทึกการแก้ไขจุดสถานที่' : '💾 บันทึกจุดสถานที่ใหม่';
+            showFormError('ขนาดภาพถ่ายรวมกันใหญ่เกินขีดจำกัดฐานข้อมูล (1 MB) กรุณาลดจำนวนภาพลงเล็กน้อย');
+            return;
+          }
         }
 
-        submitBtn.disabled = true;
-        submitBtn.textContent = '⏳ กำลังบันทึกข้อมูล...';
         try {
           const saved = await dataService.savePlace(
             {
@@ -882,7 +891,7 @@ export function openPlaceFormDialog({
               description: descInput.value,
               lat,
               lng,
-              photos,
+              photos: photosToSave,
             },
             place,
             categoryNameById
