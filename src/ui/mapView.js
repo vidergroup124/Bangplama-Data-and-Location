@@ -51,9 +51,9 @@ export function renderMapView({
 }) {
   const categoryById = Object.fromEntries(categories.map((c) => [c.id, c]));
 
-  // ถ้ายังไม่เคยกำหนด visibleCategoryIds ให้เปิดแสดงทุกหมวดเป็นค่าเริ่มต้น
+  // เริ่มต้นปิดทุกหมวดไว้ก่อน เพื่อไม่ให้โหลดหมุดจำนวนมากพร้อมกันจนค้าง (ผู้ใช้เลือกเปิดเฉพาะหมวดที่ต้องการดูได้)
   if (!mapState.initializedCategories && categories.length) {
-    mapState.visibleCategoryIds = new Set(categories.map((c) => c.id));
+    mapState.visibleCategoryIds = new Set();
     mapState.initializedCategories = true;
   }
 
@@ -581,7 +581,7 @@ export function renderMapView({
           el(
             'td',
             { colspan: '6', style: 'text-align:center;padding:2rem;color:#64748b;' },
-            'ไม่พบจุดสถานที่ตามเงื่อนไขที่เลือก — ลองเปิดหมวดหมู่เพิ่ม ปักหมุดใหม่ หรือนำเข้าจาก Google My Maps'
+            'ยังไม่ได้เลือกหมวดหมู่หรือยังไม่มีจุดสถานที่ — ติ๊กเลือกหมวดหมู่ที่ต้องการดูจากแถบ "หมวดหมู่แผนที่" (หรือพิมพ์ค้นหาแล้วกด Enter)'
           )
         )
       );

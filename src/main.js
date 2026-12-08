@@ -139,8 +139,8 @@ function startSubscriptions() {
     (list) => {
       const prevIds = new Set(state.categories.map((c) => c.id));
       state.categories = list;
-      // เปิดแสดงหมวดหมู่ที่เพิ่งสร้างใหม่บนแผนที่โดยอัตโนมัติ
-      if (state.mapState.initializedCategories) {
+      // เปิดแสดงหมวดหมู่ที่ผู้ใช้เพิ่งสร้างใหม่บนแผนที่ (ไม่รวมการโหลดครั้งแรก)
+      if (state.mapState.initializedCategories && prevIds.size > 0) {
         for (const c of list) {
           if (!prevIds.has(c.id)) state.mapState.visibleCategoryIds.add(c.id);
         }
