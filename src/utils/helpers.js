@@ -92,39 +92,68 @@ function loadImageFromBlob(blob) {
   });
 }
 
-// บีบอัดภาพถ่ายสถานที่จริง (ใช้ ObjectURL / createImageBitmap เพื่อความเร็วบนมือถือ และใช้ heic2any เฉพาะเมื่อจำเป็น)
+// บีบอัดภาพถ่ายสถานที่จริง (ใช้ createImageBitmap ย่อขนาดระดับฮาร์ดแวร์บนมือถือเพื่อไม่ให้ค้าง)
 export async function compressImageFile(file, maxDimension = 800, quality = 0.68) {
   let sourceBlob = file;
   let img = null;
+  let bitmap = null;
 
-  // 1) ลองถอดรหัสด้วยเบราว์เซอร์โดยตรงก่อน (เร็วมากและไม่กินแรมบน iPhone/Android)
-  try {
-    img = await loadImageFromBlob(sourceBlob);
-  } catch {
-    // 2) หากถอดรหัสไม่ได้และเป็นไฟล์ HEIC/HEIF (เช่น Chrome บน Mac) จึงค่อยแปลงด้วย heic2any
-    if (isHeicFile(file)) {
-      try {
-        const { default: heic2any } = await import('heic2any');
-        const converted = await heic2any({
-          blob: file,
-          toType: 'image/jpeg',
-          quality: 0.85,
+  // 1) ใช้ createImageBitmap ถอดรหัสและย่อขนาดแบบ Native (เร็วมาก ไม่กินแรมบน iPhone/Android)
+  if (typeof createImageBitmap === 'function') {
+    try {
+      const probe = await createImageBitmap(sourceBlob);
+      let width = probe.width;
+      let height = probe.height;
+      if (width > maxDimension || height > maxDimension) {
+        if (width >= height) {
+          height = Math.round((height * maxDimension) / width);
+          width = maxDimension;
+        } else {
+          width = Math.round((width * maxDimension) / height);
+          height = maxDimension;
+        }
+        probe.close();
+        bitmap = await createImageBitmap(sourceBlob, {
+          resizeWidth: width,
+          resizeHeight: height,
+          resizeQuality: 'medium',
         });
-        sourceBlob = Array.isArray(converted) ? converted[0] : converted;
-        img = await loadImageFromBlob(sourceBlob);
-      } catch (err) {
-        throw new Error(`ไม่สามารถแปลงไฟล์ HEIC (${file.name}) ได้: ${err?.message || 'รูปแบบไม่รองรับ'}`);
+      } else {
+        bitmap = probe;
       }
-    } else {
-      throw new Error(`ไฟล์ ${file.name} ไม่ใช่รูปภาพที่รองรับ`);
+    } catch {
+      bitmap = null;
     }
   }
 
-  let { naturalWidth: width, naturalHeight: height } = img;
-  if (!width || !height) {
-    width = img.width;
-    height = img.height;
+  // 2) Fallback: ใช้ ObjectURL + Image (และใช้ heic2any เฉพาะเมื่อเบราว์เซอร์ถอดรหัสเองไม่ได้)
+  if (!bitmap) {
+    try {
+      img = await loadImageFromBlob(sourceBlob);
+    } catch {
+      if (isHeicFile(file)) {
+        try {
+          const { default: heic2any } = await import('heic2any');
+          const converted = await heic2any({
+            blob: file,
+            toType: 'image/jpeg',
+            quality: 0.85,
+          });
+          sourceBlob = Array.isArray(converted) ? converted[0] : converted;
+          img = await loadImageFromBlob(sourceBlob);
+        } catch (err) {
+          throw new Error(`ไม่สามารถแปลงไฟล์ HEIC (${file.name}) ได้: ${err?.message || 'รูปแบบไม่รองรับ'}`);
+        }
+      } else {
+        throw new Error(`ไฟล์ ${file.name} ไม่ใช่รูปภาพที่รองรับ`);
+      }
+    }
   }
+
+  const drawable = bitmap || img;
+  let width = bitmap ? bitmap.width : img.naturalWidth || img.width;
+  let height = bitmap ? bitmap.height : img.naturalHeight || img.height;
+
   if (width > maxDimension || height > maxDimension) {
     if (width >= height) {
       height = Math.round((height * maxDimension) / width);
@@ -141,13 +170,13 @@ export async function compressImageFile(file, maxDimension = 800, quality = 0.68
   const ctx = canvas.getContext('2d');
   ctx.fillStyle = '#ffffff';
   ctx.fillRect(0, 0, width, height);
-  ctx.drawImage(img, 0, 0, width, height);
+  ctx.drawImage(drawable, 0, 0, width, height);
+  if (bitmap) bitmap.close();
 
   let dataUrl = canvas.toDataURL('image/jpeg', quality);
   if (dataUrl.length > 580000) {
     dataUrl = canvas.toDataURL('image/jpeg', 0.48);
   }
-  // คืนหน่วยความจำ Canvas ทันที (สำคัญมากบน iPhone)
   canvas.width = 0;
   canvas.height = 0;
 

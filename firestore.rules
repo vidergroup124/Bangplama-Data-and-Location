@@ -167,7 +167,7 @@ service cloud.firestore {
     function isValidImageDataUrl(val) {
       return val is string
         && val.size() > 11
-        && val.size() <= 650000
+        && val.size() <= 950000
         && val[0:11] == 'data:image/';
     }
 
@@ -334,11 +334,13 @@ service cloud.firestore {
 
     function isValidRecordUpdateActor(data, existing) {
       return (isAdmin()
-          && ((data.createdBy == existing.createdBy && data.createdAt == existing.createdAt)
+          && ((('createdBy' in existing) && ('createdAt' in existing)
+               && data.createdBy == existing.createdBy && data.createdAt == existing.createdAt)
               || (data.createdBy.role == 'system' && data.createdBy.username == 'system'))
           && ((data.updatedBy.role == 'admin' && data.updatedBy.username == 'bangplama001')
               || (data.updatedBy.role == 'system' && data.updatedBy.username == 'system')))
         || (!isAdmin()
+          && ('createdBy' in existing) && ('createdAt' in existing)
           && data.createdBy == existing.createdBy
           && data.createdAt == existing.createdAt
           && data.updatedBy.username == officerPhone()

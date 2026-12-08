@@ -777,10 +777,11 @@ export function openPlaceFormDialog({
     });
   }
 
+  const isIOS = /iPhone|iPad|iPod/i.test(navigator.userAgent || '');
   const fileInput = el('input', {
     type: 'file',
     id: 'pf-photo-input',
-    accept: 'image/*,.heic,.heif',
+    accept: isIOS ? 'image/*' : 'image/*,.heic,.heif',
     multiple: true,
     class: 'visually-hidden',
   });
