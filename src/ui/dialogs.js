@@ -1110,8 +1110,93 @@ export function openPdfExportDialog({ places, categoryById, logoUrl, filterSumma
     el('option', { value: 'cards' }, '🖼️ แบบการ์ดนำเสนอพร้อมภาพถ่ายสถานที่ (A4 — เหมาะฉายสไลด์ประชุม)')
   );
 
+  const groupSelect = el(
+    'select',
+    { id: 'pdf-group-select' },
+    el('option', { value: 'subdistrict' }, '🏘️ แยกกลุ่มตามตำบล + สรุปจำนวนแต่ละตำบล (แนะนำ)'),
+    el('option', { value: 'none' }, '📑 เรียงรวมทั้งหมด (ไม่แยกตามตำบล)')
+  );
+
   const includeSummaryCb = el('input', { type: 'checkbox', checked: true });
   const includePhotosCb = el('input', { type: 'checkbox', checked: true });
+
+  const buildGroupedBySubdistrict = (list) => {
+    const map = new Map();
+    for (const p of list) {
+      const key = (p.subdistrict || '').trim() || 'ยังไม่ระบุตำบล';
+      if (!map.has(key)) map.set(key, []);
+      map.get(key).push(p);
+    }
+    const orderIdx = (name) => {
+      if (name === 'ยังไม่ระบุตำบล') return 9999;
+      const idx = BANGPLAMA_SUBDISTRICTS.indexOf(name);
+      return idx >= 0 ? idx : 500;
+    };
+    return Array.from(map.entries())
+      .sort(([a], [b]) => orderIdx(a) - orderIdx(b) || a.localeCompare(b, 'th'))
+      .map(([subdistrict, items]) => ({
+        subdistrict,
+        items: [...items].sort((a, b) => (a.name || '').localeCompare(b.name || '', 'th')),
+      }));
+  };
+
+  const renderPlaceCard = (p, displayNo, showPhotos) => {
+    const cat = categoryById[p.categoryId];
+    const photos = showPhotos && Array.isArray(p.photos) ? p.photos.slice(0, 3) : [];
+    return el(
+      'article',
+      { class: 'print-place-card' },
+      el(
+        'div',
+        { class: 'print-place-card-head' },
+        el('h2', { class: 'print-place-card-title' }, `${displayNo}. ${p.name || '-'}`),
+        el(
+          'span',
+          { class: 'print-cat-chip', style: `background:${cat?.color || '#2563eb'};` },
+          `${cat?.icon || '📍'} ${cat?.name || '-'}`
+        )
+      ),
+      el(
+        'div',
+        { class: 'print-place-card-meta' },
+        p.subLayer ? el('div', {}, el('strong', {}, 'กลุ่มย่อย/เลเยอร์: '), p.subLayer) : null,
+        el('div', {}, el('strong', {}, 'ตำบล/ที่อยู่: '), [p.subdistrict, p.address].filter(Boolean).join(' ') || '-'),
+        p.contactInfo ? el('div', {}, el('strong', {}, 'ผู้รับผิดชอบ/ติดต่อ: '), p.contactInfo) : null,
+        el('div', {}, el('strong', {}, 'พิกัด GPS: '), `${Number(p.lat).toFixed(5)}, ${Number(p.lng).toFixed(5)}`),
+        p.description ? el('div', {}, el('strong', {}, 'รายละเอียด: '), p.description) : null
+      ),
+      photos.length
+        ? el(
+            'div',
+            { class: 'print-place-photos' },
+            photos.map((ph) => el('img', { src: ph.dataUrl, alt: ph.caption || p.name }))
+          )
+        : null
+    );
+  };
+
+  const renderPlaceRow = (p, displayNo, showPhotos) => {
+    const cat = categoryById[p.categoryId];
+    const photos = Array.isArray(p.photos) ? p.photos : [];
+    const cells = [
+      el('td', { style: 'text-align:center;' }, String(displayNo)),
+      el('td', { style: 'font-weight:700;' }, p.name || '-'),
+      el('td', {}, `${cat?.icon || '📍'} ${cat?.name || '-'}${p.subLayer ? `\n(${p.subLayer})` : ''}`),
+      el('td', {}, [p.subdistrict, p.address].filter(Boolean).join(' ') || '-'),
+      el('td', {}, `${Number(p.lat).toFixed(5)}, ${Number(p.lng).toFixed(5)}`),
+      el('td', {}, [p.description, p.contactInfo ? `ติดต่อ: ${p.contactInfo}` : ''].filter(Boolean).join(' | ') || '-'),
+    ];
+    if (showPhotos) {
+      cells.push(
+        el(
+          'td',
+          { style: 'text-align:center;' },
+          photos.length ? el('img', { src: photos[0].dataUrl, alt: p.name, class: 'print-thumb' }) : '-'
+        )
+      );
+    }
+    return el('tr', {}, cells);
+  };
 
   const form = el(
     'form',
@@ -1128,6 +1213,8 @@ export function openPdfExportDialog({ places, categoryById, logoUrl, filterSumma
         const showSummary = includeSummaryCb.checked;
         const showPhotos = includePhotosCb.checked;
         const layout = layoutSelect.value;
+        const groupBySubdistrict = groupSelect.value === 'subdistrict';
+        const groups = groupBySubdistrict ? buildGroupedBySubdistrict(places) : null;
 
         printSheet.appendChild(
           el(
@@ -1141,7 +1228,7 @@ export function openPdfExportDialog({ places, categoryById, logoUrl, filterSumma
               el(
                 'p',
                 {},
-                `สถานีตำรวจภูธรบางปลาม้า จังหวัดสุพรรณบุรี | จำนวน ${places.length} จุด | พิมพ์เมื่อ: ${nowText}${filterSummary ? ` | ${filterSummary}` : ''}`
+                `สถานีตำรวจภูธรบางปลาม้า จังหวัดสุพรรณบุรี | จำนวนทั้งหมด ${places.length} จุด | พิมพ์เมื่อ: ${nowText}${filterSummary ? ` | ${filterSummary}` : ''}`
               )
             )
           )
@@ -1168,83 +1255,81 @@ export function openPdfExportDialog({ places, categoryById, logoUrl, filterSumma
           );
         }
 
-        if (layout === 'cards') {
+        if (groupBySubdistrict && groups) {
           printSheet.appendChild(
             el(
               'div',
-              { class: 'print-cards-grid' },
-              places.map((p, idx) => {
-                const cat = categoryById[p.categoryId];
-                const photos = showPhotos && Array.isArray(p.photos) ? p.photos.slice(0, 3) : [];
-                return el(
-                  'article',
-                  { class: 'print-place-card' },
-                  el(
-                    'div',
-                    { class: 'print-place-card-head' },
-                    el('h2', { class: 'print-place-card-title' }, `${idx + 1}. ${p.name || '-'}`),
-                    el(
-                      'span',
-                      { class: 'print-cat-chip', style: `background:${cat?.color || '#2563eb'};` },
-                      `${cat?.icon || '📍'} ${cat?.name || '-'}`
-                    )
-                  ),
-                  el(
-                    'div',
-                    { class: 'print-place-card-meta' },
-                    p.subLayer ? el('div', {}, el('strong', {}, 'กลุ่มย่อย/เลเยอร์: '), p.subLayer) : null,
-                    el('div', {}, el('strong', {}, 'ตำบล/ที่อยู่: '), [p.subdistrict, p.address].filter(Boolean).join(' ') || '-'),
-                    p.contactInfo ? el('div', {}, el('strong', {}, 'ผู้รับผิดชอบ/ติดต่อ: '), p.contactInfo) : null,
-                    el('div', {}, el('strong', {}, 'พิกัด GPS: '), `${Number(p.lat).toFixed(5)}, ${Number(p.lng).toFixed(5)}`),
-                    p.description ? el('div', {}, el('strong', {}, 'รายละเอียด: '), p.description) : null
-                  ),
-                  photos.length
-                    ? el(
-                        'div',
-                        { class: 'print-place-photos' },
-                        photos.map((ph) => el('img', { src: ph.dataUrl, alt: ph.caption || p.name }))
-                      )
-                    : null
-                );
-              })
+              { class: 'print-subdistrict-summary' },
+              el('strong', { style: 'margin-right:4px;' }, `🏘️ สรุปรายตำบล (${groups.length} กลุ่ม):`),
+              groups.map((g) =>
+                el('span', { class: 'print-subdistrict-chip' }, `${g.subdistrict}: ${g.items.length} จุด`)
+              )
             )
           );
+        }
+
+        if (layout === 'cards') {
+          if (groupBySubdistrict && groups) {
+            for (const g of groups) {
+              printSheet.appendChild(
+                el(
+                  'section',
+                  { class: 'print-subdistrict-section' },
+                  el(
+                    'h2',
+                    { class: 'print-subdistrict-banner' },
+                    `📍 ${g.subdistrict} — จำนวน ${g.items.length} จุด`
+                  ),
+                  el(
+                    'div',
+                    { class: 'print-cards-grid' },
+                    g.items.map((p, idx) => renderPlaceCard(p, idx + 1, showPhotos))
+                  )
+                )
+              );
+            }
+          } else {
+            printSheet.appendChild(
+              el(
+                'div',
+                { class: 'print-cards-grid' },
+                places.map((p, idx) => renderPlaceCard(p, idx + 1, showPhotos))
+              )
+            );
+          }
         } else {
           const cols = ['ลำดับ', 'ชื่อสถานที่ / จุด', 'หมวดหมู่ & เลเยอร์', 'ตำบล / ที่อยู่', 'พิกัด GPS', 'รายละเอียด / ผู้ติดต่อ'];
           if (showPhotos) cols.push('ภาพถ่าย');
+          const tbodyChildren = [];
+          if (groupBySubdistrict && groups) {
+            for (const g of groups) {
+              tbodyChildren.push(
+                el(
+                  'tr',
+                  { class: 'print-subdistrict-row' },
+                  el(
+                    'td',
+                    { colspan: String(cols.length) },
+                    `📍 ${g.subdistrict} — จำนวน ${g.items.length} จุด`
+                  )
+                )
+              );
+              g.items.forEach((p, idx) => {
+                tbodyChildren.push(renderPlaceRow(p, idx + 1, showPhotos));
+              });
+            }
+          } else {
+            places.forEach((p, idx) => {
+              tbodyChildren.push(renderPlaceRow(p, idx + 1, showPhotos));
+            });
+          }
+
           printSheet.appendChild(
             el(
               'table',
               { class: 'print-table' },
               el('thead', {}, el('tr', {}, cols.map((c) => el('th', {}, c)))),
-              el(
-                'tbody',
-                {},
-                places.map((p, idx) => {
-                  const cat = categoryById[p.categoryId];
-                  const photos = Array.isArray(p.photos) ? p.photos : [];
-                  const cells = [
-                    el('td', { style: 'text-align:center;' }, String(idx + 1)),
-                    el('td', { style: 'font-weight:700;' }, p.name || '-'),
-                    el('td', {}, `${cat?.icon || '📍'} ${cat?.name || '-'}${p.subLayer ? `\n(${p.subLayer})` : ''}`),
-                    el('td', {}, [p.subdistrict, p.address].filter(Boolean).join(' ') || '-'),
-                    el('td', {}, `${Number(p.lat).toFixed(5)}, ${Number(p.lng).toFixed(5)}`),
-                    el('td', {}, [p.description, p.contactInfo ? `ติดต่อ: ${p.contactInfo}` : ''].filter(Boolean).join(' | ') || '-'),
-                  ];
-                  if (showPhotos) {
-                    cells.push(
-                      el(
-                        'td',
-                        { style: 'text-align:center;' },
-                        photos.length
-                          ? el('img', { src: photos[0].dataUrl, alt: p.name, class: 'print-thumb' })
-                          : '-'
-                      )
-                    );
-                  }
-                  return el('tr', {}, cells);
-                })
-              )
+              el('tbody', {}, tbodyChildren)
             )
           );
         }
@@ -1275,6 +1360,12 @@ export function openPdfExportDialog({ places, categoryById, logoUrl, filterSumma
       { class: 'field', style: 'margin-bottom:0.8rem;' },
       el('label', { for: 'pdf-layout-select' }, 'รูปแบบเอกสารนำเสนอ'),
       layoutSelect
+    ),
+    el(
+      'div',
+      { class: 'field', style: 'margin-bottom:0.8rem;' },
+      el('label', { for: 'pdf-group-select' }, 'การจัดกลุ่มและเรียงลำดับ'),
+      groupSelect
     ),
     el(
       'div',

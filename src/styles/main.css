@@ -1737,6 +1737,51 @@ dialog::backdrop {
     margin-bottom: 10px;
   }
 
+  .print-subdistrict-summary {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 5px;
+    background: #f8fafc !important;
+    border: 1px solid #cbd5e1;
+    border-radius: 6px;
+    padding: 6px 8px;
+    margin-bottom: 10px;
+    font-size: 8.5pt;
+  }
+
+  .print-subdistrict-chip {
+    display: inline-block;
+    background: #e2e8f0 !important;
+    color: #0f172a !important;
+    font-weight: 700;
+    padding: 2px 7px;
+    border-radius: 4px;
+    font-size: 8pt;
+  }
+
+  .print-subdistrict-row td {
+    background: #0c2647 !important;
+    color: #ffffff !important;
+    font-weight: 700;
+    font-size: 9.5pt;
+    padding: 5px 8px !important;
+  }
+
+  .print-subdistrict-section {
+    margin-bottom: 12px;
+  }
+
+  .print-subdistrict-banner {
+    margin: 0 0 6px;
+    padding: 4px 10px;
+    background: #0c2647 !important;
+    color: #ffffff !important;
+    font-size: 10pt;
+    border-radius: 4px;
+    break-after: avoid;
+  }
+
   .print-cat-chip {
     display: inline-flex;
     align-items: center;
