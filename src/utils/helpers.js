@@ -334,6 +334,13 @@ export function diffPlaceRecords(before, after, categoryNameById = {}) {
   if (prevPhotos !== nextPhotos) {
     changes.photosCount = { from: prevPhotos, to: nextPhotos };
     parts.push(`ภาพถ่ายสถานที่: ${prevPhotos} → ${nextPhotos} ภาพ`);
+  } else if (nextPhotos > 1) {
+    const prevOrder = before.photos.map((p) => p.id || p.name).join(',');
+    const nextOrder = after.photos.map((p) => p.id || p.name).join(',');
+    if (prevOrder !== nextOrder) {
+      changes.photosOrder = { reordered: true };
+      parts.push('จัดเรียงลำดับภาพถ่ายใหม่');
+    }
   }
 
   return {

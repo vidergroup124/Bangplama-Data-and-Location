@@ -750,15 +750,79 @@ export function openPlaceFormDialog({
           photos[idx].caption = e.target.value;
         },
       });
+
+      const movePhoto = (fromIdx, toIdx) => {
+        if (toIdx < 0 || toIdx >= photos.length || fromIdx === toIdx) return;
+        const [moved] = photos.splice(fromIdx, 1);
+        photos.splice(toIdx, 0, moved);
+        renderPhotoPreviews();
+      };
+
+      const orderHeader = el(
+        'div',
+        { class: 'photo-card-top' },
+        el(
+          'span',
+          { class: `photo-order-badge ${idx === 0 ? 'primary' : ''}` },
+          idx === 0 ? '⭐ ภาพที่ 1 (ภาพหลัก/PDF)' : `ภาพที่ ${idx + 1}`
+        )
+      );
+
+      const reorderRow =
+        photos.length > 1
+          ? el(
+              'div',
+              { class: 'photo-reorder-row' },
+              el(
+                'button',
+                {
+                  type: 'button',
+                  class: 'photo-move-btn',
+                  disabled: idx === 0,
+                  title: 'เลื่อนขึ้น',
+                  'aria-label': `เลื่อนภาพที่ ${idx + 1} ขึ้น`,
+                  onClick: () => movePhoto(idx, idx - 1),
+                },
+                '◀'
+              ),
+              idx > 0
+                ? el(
+                    'button',
+                    {
+                      type: 'button',
+                      class: 'photo-primary-btn',
+                      title: 'ย้ายขึ้นเป็นภาพที่ 1',
+                      onClick: () => movePhoto(idx, 0),
+                    },
+                    '⭐ ตั้งเป็นภาพ 1'
+                  )
+                : el('span', { class: 'photo-primary-tag' }, '✓ แสดงใน PDF'),
+              el(
+                'button',
+                {
+                  type: 'button',
+                  class: 'photo-move-btn',
+                  disabled: idx === photos.length - 1,
+                  title: 'เลื่อนลง',
+                  'aria-label': `เลื่อนภาพที่ ${idx + 1} ลง`,
+                  onClick: () => movePhoto(idx, idx + 1),
+                },
+                '▶'
+              )
+            )
+          : null;
+
       photoPreviewList.appendChild(
         el(
           'div',
-          { class: 'photo-edit-card' },
+          { class: `photo-edit-card ${idx === 0 ? 'is-primary' : ''}` },
+          orderHeader,
           el('img', {
             src: ph.dataUrl,
             alt: ph.caption || `ภาพที่ ${idx + 1}`,
             onClick: () => openPhotoLightbox(ph.dataUrl, ph.caption || `ภาพที่ ${idx + 1}`),
           }),
+          reorderRow,
           capInput,
           el(
             'button',
