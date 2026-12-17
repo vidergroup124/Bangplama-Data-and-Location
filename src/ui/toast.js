@@ -22,6 +22,12 @@ function announceForScreenReaders(message) {
 }
 
 export function showToast(message, type = 'info', durationMs = 4500) {
+  // ไม่แสดง toast ทับขณะมี modal dialog เปิดอยู่
+  if (document.querySelector('dialog:modal')) {
+    announceForScreenReaders(message);
+    return;
+  }
+
   const region = document.getElementById('toast-region');
   if (!region) return;
 
@@ -73,7 +79,7 @@ export function showToast(message, type = 'info', durationMs = 4500) {
       try {
         toast.hidePopover();
       } catch {
-        // ignore
+        // ignore if already hidden
       }
     }
     toast.remove();

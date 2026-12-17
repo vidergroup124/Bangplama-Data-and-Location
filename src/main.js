@@ -1,21 +1,16 @@
 import './styles/main.css';
 import logoUrl from './assets/logo-bangplama.jpg';
-import { el, clearNode, BANGPLAMA_CENTER } from './utils/helpers.js';
+import { el, clearNode } from './utils/helpers.js';
 import { dataService } from './services/dataService.js';
 import { renderLoginView } from './ui/loginView.js';
-import { renderMapView } from './ui/mapView.js';
-import { renderImportView } from './ui/importView.js';
+import { renderSearchView } from './ui/searchView.js';
+import { renderPatientFormView } from './ui/patientFormView.js';
 import { renderAdminView } from './ui/adminView.js';
-import {
-  openConfirmDialog,
-  openPlaceDetailDialog,
-  openCategoryFormDialog,
-  openPlaceFormDialog,
-} from './ui/dialogs.js';
+import { openPatientDetailDialog, openConfirmDialog } from './ui/dialogs.js';
 import { showToast } from './ui/toast.js';
 
 // =========================================================================
-// ARIA + :user-invalid Validation Sync (ตามแนวทาง Modern Web Guidance)
+// ARIA + :user-invalid Validation Sync (ตามแนวทาง validate-input-after-interaction)
 // =========================================================================
 function initValidationAccessibility() {
   const supportsUserInvalid = CSS.supports('selector(:user-invalid)');
@@ -102,21 +97,24 @@ const appRoot = document.getElementById('app');
 const state = {
   user: null,
   authReady: false,
-  activeTab: 'map', // 'map' | 'import' | 'admin'
-  categories: [],
-  places: [],
+  activeTab: 'search', // 'search' | 'form' | 'admin'
+  patients: [],
   officers: [],
   logs: [],
-  mapState: {
-    initializedCategories: false,
-    visibleCategoryIds: new Set(),
-    searchText: '',
-    subLayerFilter: 'ALL',
-    baseLayer: 'hybrid',
-    center: { ...BANGPLAMA_CENTER },
-    zoom: 12,
+  editingPatient: null,
+  prefillQuery: '',
+  searchState: {
+    queryText: '',
+    colorFilter: 'ALL',
+    subdistrictFilter: 'ALL',
+    sortMode: 'seq',
+    viewMode: 'standard',
+    statusGroupView: 'overview',
+    includeDeceased: false,
+    includeIncarcerated: false,
+    includeOutsideArea: false,
   },
-  activeMapHandle: null,
+  adminSubTab: 'logs',
   unsubscribers: [],
 };
 
@@ -135,30 +133,18 @@ function startSubscriptions() {
   cleanupSubscriptions();
   if (!state.user) return;
 
-  const unsubCats = dataService.subscribeCategories(
+  const unsubPatients = dataService.subscribePatients(
     (list) => {
-      const prevIds = new Set(state.categories.map((c) => c.id));
-      state.categories = list;
-      // เปิดแสดงหมวดหมู่ที่ผู้ใช้เพิ่งสร้างใหม่บนแผนที่ (ไม่รวมการโหลดครั้งแรก)
-      if (state.mapState.initializedCategories && prevIds.size > 0) {
-        for (const c of list) {
-          if (!prevIds.has(c.id)) state.mapState.visibleCategoryIds.add(c.id);
-        }
+      state.patients = list;
+      if (state.activeTab !== 'form') {
+        renderApp();
       }
-      renderApp();
     },
-    () => showToast('ไม่สามารถโหลดหมวดหมู่แผนที่ได้', 'error')
+    () => {
+      showToast('ไม่สามารถโหลดข้อมูลจาก Firestore ได้ กรุณาตรวจสอบสิทธิ์การเชื่อมต่อ', 'error');
+    }
   );
-
-  const unsubPlaces = dataService.subscribePlaces(
-    (list) => {
-      state.places = list;
-      renderApp();
-    },
-    () => showToast('ไม่สามารถโหลดข้อมูลจุดสถานที่ได้', 'error')
-  );
-
-  state.unsubscribers.push(unsubCats, unsubPlaces);
+  state.unsubscribers.push(unsubPatients);
 
   if (state.user.role === 'admin') {
     dataService.ensureFirebaseSeededIfEmpty().catch((err) => {
@@ -176,78 +162,30 @@ function startSubscriptions() {
   }
 }
 
-function getExistingSubLayers() {
-  return [...new Set(state.places.map((p) => p.subLayer).filter(Boolean))].sort((a, b) =>
-    a.localeCompare(b, 'th')
-  );
-}
-
-async function handleDeletePlace(place) {
+async function handleDeletePatient(patient) {
   const confirmed = await openConfirmDialog({
-    title: '⚠️ คุณแน่ใจว่าจะลบจุดนี้ใช่ไหม?',
-    message: `คุณแน่ใจว่าจะลบจุด "${place.name || 'ไม่ระบุชื่อ'}" ออกจากแผนที่ใช่หรือไม่? (ประวัติการลบจะถูกบันทึกไว้ในแผงควบคุมแอดมิน)`,
-    confirmLabel: '🗑️ ยืนยันลบจุดนี้',
+    title: '⚠️ คุณแน่ใจใช่ไหมว่าจะลบข้อมูลนี้?',
+    message: `คุณแน่ใจใช่ไหมว่าจะลบข้อมูลของ "${patient.fullName || 'ไม่ระบุชื่อ'}" (เลขบัตร: ${patient.nationalId || '-'}) ออกจากระบบ? (การลบจะถูกบันทึกไว้ในประวัติแอดมินและกู้คืนได้ภายหลัง)`,
+    confirmLabel: 'ใช่, ยืนยันลบข้อมูล',
     danger: true,
   });
+
   if (!confirmed) return;
 
   try {
-    const catMap = Object.fromEntries(state.categories.map((c) => [c.id, c.name]));
-    await dataService.deletePlace(place, catMap);
-    showToast(`ลบจุด "${place.name}" เรียบร้อยแล้ว`, 'success');
+    await dataService.deletePatient(patient);
+    if (state.editingPatient?.id === patient.id) {
+      state.editingPatient = null;
+      state.activeTab = 'search';
+    }
+    showToast(`ลบข้อมูล "${patient.fullName}" เรียบร้อยแล้ว`, 'success');
+    renderApp();
   } catch (err) {
     showToast(err?.message || 'ลบข้อมูลไม่สำเร็จ', 'error');
   }
 }
 
-async function handleDeleteCategory(category, placesCount) {
-  const warningExtra =
-    placesCount > 0
-      ? ` (หมายเหตุ: ขณะนี้มี ${placesCount} จุดอยู่ในหมวดนี้ จุดเหล่านี้จะยังไม่ถูกลบแต่จะไม่แสดงจนกว่าจะย้ายหมวด)`
-      : '';
-  const confirmed = await openConfirmDialog({
-    title: 'ยืนยันการลบหมวดหมู่แผนที่',
-    message: `ต้องการลบหมวดหมู่ "${category.name}" ใช่หรือไม่?${warningExtra}`,
-    confirmLabel: 'ยืนยันลบหมวดหมู่',
-    danger: true,
-  });
-  if (!confirmed) return;
-
-  try {
-    await dataService.deleteCategory(category);
-    state.mapState.visibleCategoryIds.delete(category.id);
-    showToast(`ลบหมวดหมู่ "${category.name}" เรียบร้อยแล้ว`, 'success');
-  } catch (err) {
-    showToast(err?.message || 'ลบหมวดหมู่ไม่สำเร็จ', 'error');
-  }
-}
-
-function openEditPlaceModal(place) {
-  openPlaceFormDialog({
-    place,
-    categories: state.categories,
-    existingSubLayers: getExistingSubLayers(),
-    onDelete: handleDeletePlace,
-  });
-}
-
-function openAddPlaceModal(defaultLatLng = null) {
-  const activeCatIds = Array.from(state.mapState.visibleCategoryIds);
-  const defaultCategoryId = activeCatIds.length === 1 ? activeCatIds[0] : state.categories[0]?.id || '';
-  openPlaceFormDialog({
-    place: null,
-    categories: state.categories,
-    existingSubLayers: getExistingSubLayers(),
-    defaultCategoryId,
-    defaultLatLng,
-  });
-}
-
 function renderApp() {
-  if (state.activeMapHandle) {
-    state.activeMapHandle.destroy();
-    state.activeMapHandle = null;
-  }
   clearNode(appRoot);
 
   if (!state.authReady) {
@@ -255,7 +193,7 @@ function renderApp() {
       el(
         'main',
         { class: 'login-page' },
-        el('div', { style: 'text-align:center;color:#475569;font-weight:600;' }, '⏳ กำลังโหลดระบบแผนที่ สภ.บางปลาม้า...')
+        el('div', { style: 'text-align:center;color:#475569;font-weight:600;' }, '⏳ กำลังโหลดระบบ สภ.บางปลาม้า...')
       )
     );
     return;
@@ -266,7 +204,7 @@ function renderApp() {
       renderLoginView({
         onLoginSuccess: (user) => {
           state.user = user;
-          state.activeTab = 'map';
+          state.activeTab = 'search';
           startSubscriptions();
           renderApp();
           showToast(`ยินดีต้อนรับ ${user.fullName}`, 'success');
@@ -279,7 +217,7 @@ function renderApp() {
   const isAdmin = state.user.role === 'admin';
   const mode = dataService.getMode();
 
-  // Header (รูปแบบเดียวกับเว็บข้อมูลบุคคลวิกลจริต สภ.บางปลาม้า)
+  // Header
   const header = el(
     'header',
     { class: 'app-header' },
@@ -297,7 +235,7 @@ function renderApp() {
         el(
           'div',
           {},
-          el('h1', { class: 'brand-title' }, 'ระบบแผนที่ข้อมูลและสถานที่สำคัญ สภ.บางปลาม้า'),
+          el('h1', { class: 'brand-title' }, 'ระบบข้อมูลบุคคลวิกลจริต สภ.บางปลาม้า'),
           el('p', { class: 'brand-subtitle' }, 'สถานีตำรวจภูธรบางปลาม้า จังหวัดสุพรรณบุรี')
         )
       ),
@@ -330,12 +268,22 @@ function renderApp() {
               cleanupSubscriptions();
               await dataService.logout();
               state.user = null;
-              state.categories = [];
-              state.places = [];
+              state.patients = [];
               state.logs = [];
               state.officers = [];
-              state.mapState.initializedCategories = false;
-              state.mapState.visibleCategoryIds = new Set();
+              state.editingPatient = null;
+              state.searchState = {
+                queryText: '',
+                colorFilter: 'ALL',
+                subdistrictFilter: 'ALL',
+                sortMode: 'seq',
+                viewMode: 'standard',
+                statusGroupView: 'overview',
+                includeDeceased: false,
+                includeIncarcerated: false,
+                includeOutsideArea: false,
+              };
+              state.adminSubTab = 'logs';
               renderApp();
               showToast('ออกจากระบบเรียบร้อยแล้ว', 'info');
             },
@@ -348,11 +296,14 @@ function renderApp() {
 
   // Navigation Tabs
   const tabs = [
-    { id: 'map', label: `🗺️ แผนที่ & สถานที่สำคัญ (${state.places.length})` },
-    { id: 'import', label: '📥 นำเข้าจาก Google My Maps (KML/KMZ)' },
+    { id: 'search', label: `🔍 ตรวจสอบรายชื่อ (${state.patients.length})` },
+    {
+      id: 'form',
+      label: state.editingPatient ? '✏️ แก้ไขข้อมูลบุคคล' : '➕ เพิ่ม / แก้ไขข้อมูล',
+    },
   ];
   if (isAdmin) {
-    tabs.push({ id: 'admin', label: '🛡️ แผงควบคุมแอดมิน & ประวัติการแก้ไข' });
+    tabs.push({ id: 'admin', label: '🛡️ แผงควบคุมแอดมิน & ประวัติการลงข้อมูล' });
   }
 
   const nav = el(
@@ -369,6 +320,12 @@ function renderApp() {
             class: 'nav-tab',
             'aria-current': state.activeTab === t.id ? 'page' : null,
             onClick: () => {
+              if (t.id === 'form' && state.activeTab !== 'form') {
+                // keep editingPatient only when explicitly triggered
+              } else if (t.id !== 'form') {
+                state.editingPatient = null;
+                state.prefillQuery = '';
+              }
               state.activeTab = t.id;
               renderApp();
             },
@@ -379,6 +336,7 @@ function renderApp() {
     )
   );
 
+  // Demo Mode Notice Strip
   const demoStrip =
     mode === 'demo'
       ? el(
@@ -387,57 +345,59 @@ function renderApp() {
           el(
             'div',
             { class: 'alert-banner warning' },
-            '⚠️ ขณะนี้ระบบทำงานในโหมดทดสอบในเครื่อง (Local Storage) — สามารถใช้งาน ปักหมุด อัปโหลดภาพ และนำเข้าไฟล์ Google My Maps ได้ครบทุกฟังก์ชันทันที (เมื่อตั้งค่า Firebase ในไฟล์ .env ข้อมูลจะซิงค์ออนไลน์ทุกเครื่องอัตโนมัติ)'
+            '⚠️ ขณะนี้ระบบทำงานในโหมดทดสอบในเครื่อง (Local Storage) — เมื่อเชื่อมต่อ Firebase Project ในไฟล์ .env และ Deploy แล้ว ข้อมูลทั้งหมดจะซิงค์ออนไลน์ผ่าน Cloud Firestore อัตโนมัติ'
           )
         )
       : null;
 
-  let viewNode = null;
-  let mapHandleToMount = null;
-
-  if (state.activeTab === 'map') {
-    const categoryById = Object.fromEntries(state.categories.map((c) => [c.id, c]));
-    const handle = renderMapView({
-      categories: state.categories,
-      places: state.places,
-      mapState: state.mapState,
-      onSelectPlaceDetail: (p) => {
-        openPlaceDetailDialog(p, {
-          category: categoryById[p.categoryId],
-          onEdit: (target) => openEditPlaceModal(target),
-          onDelete: handleDeletePlace,
-          onZoomToMap: (target) => handle.flyToPlace(target),
+  // Main Content
+  let viewNode;
+  if (state.activeTab === 'search') {
+    viewNode = renderSearchView({
+      patients: state.patients,
+      isAdmin,
+      searchState: state.searchState,
+      onSelectDetail: (p) => {
+        openPatientDetailDialog(p, {
+          isAdmin,
+          onEdit: (target) => {
+            state.editingPatient = target;
+            state.prefillQuery = '';
+            state.activeTab = 'form';
+            renderApp();
+          },
+          onDelete: handleDeletePatient,
         });
       },
-      onAddPlace: (latLng) => openAddPlaceModal(latLng),
-      onEditPlace: (p) => openEditPlaceModal(p),
-      onDeletePlace: handleDeletePlace,
-      onAddCategory: () => {
-        openCategoryFormDialog({
-          category: null,
-          nextSortOrder: state.categories.length + 1,
-        });
+      onEditPatient: (target) => {
+        state.editingPatient = target;
+        state.prefillQuery = '';
+        state.activeTab = 'form';
+        renderApp();
       },
-      onEditCategory: (cat) => {
-        openCategoryFormDialog({ category: cat });
-      },
-      onDeleteCategory: handleDeleteCategory,
-      onGoImport: () => {
-        state.activeTab = 'import';
+      onDeletePatient: handleDeletePatient,
+      onQuickAdd: (prefill) => {
+        state.editingPatient = null;
+        state.prefillQuery = prefill || '';
+        state.activeTab = 'form';
         renderApp();
       },
     });
-    viewNode = handle.node;
-    mapHandleToMount = handle;
-    state.activeMapHandle = handle;
-  } else if (state.activeTab === 'import') {
-    viewNode = renderImportView({
-      categories: state.categories,
-      onImportDone: (importedCategoryId) => {
-        if (importedCategoryId) {
-          state.mapState.visibleCategoryIds.add(importedCategoryId);
-        }
-        state.activeTab = 'map';
+  } else if (state.activeTab === 'form') {
+    viewNode = renderPatientFormView({
+      patients: state.patients,
+      initialPatient: state.editingPatient,
+      prefillQuery: state.prefillQuery,
+      onSaved: () => {
+        state.editingPatient = null;
+        state.prefillQuery = '';
+        state.activeTab = 'search';
+        renderApp();
+      },
+      onDeletePatient: handleDeletePatient,
+      onResetToNew: () => {
+        state.editingPatient = null;
+        state.prefillQuery = '';
         renderApp();
       },
     });
@@ -445,8 +405,11 @@ function renderApp() {
     viewNode = renderAdminView({
       logs: state.logs,
       officers: state.officers,
-      places: state.places,
-      categories: state.categories,
+      patients: state.patients,
+      initialSubTab: state.adminSubTab,
+      onSubTabChange: (tab) => {
+        state.adminSubTab = tab;
+      },
     });
   }
 
@@ -454,10 +417,6 @@ function renderApp() {
   appRoot.appendChild(nav);
   if (demoStrip) appRoot.appendChild(demoStrip);
   appRoot.appendChild(el('main', { class: 'app-main' }, viewNode));
-
-  if (mapHandleToMount) {
-    mapHandleToMount.mountLeaflet();
-  }
 }
 
 initValidationAccessibility();
