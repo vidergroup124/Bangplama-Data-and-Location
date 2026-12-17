@@ -1,35 +1,29 @@
-// หน้าผู้ดูแลระบบ (Admin): ตรวจสอบประวัติการลงข้อมูลตำรวจ + จัดการรายชื่อตำรวจ สภ.บางปลาม้า
-import { el, clearNode, formatThaiDateTime, formatPhone, normalizePhone } from '../utils/helpers.js';
+// หน้าผู้ดูแลระบบ (Admin): ตรวจสอบประวัติการเพิ่ม/แก้ไข/ลบข้อมูลแผนที่ของตำรวจ + จัดการรายชื่อตำรวจ สภ.บางปลาม้า
+import { el, clearNode, formatThaiDateTime } from '../utils/helpers.js';
 import { dataService } from '../services/dataService.js';
 import { showToast } from './toast.js';
 import { openConfirmDialog } from './dialogs.js';
 
 const ACTION_LABELS = {
-  CREATE: 'เพิ่มข้อมูล',
-  UPDATE: 'แก้ไขข้อมูล',
-  DELETE: 'ลบข้อมูล',
-  RESTORE: 'กู้คืนข้อมูล',
-  SEED_IMPORT: 'นำเข้าตั้งต้น',
+  PLACE_CREATE: 'เพิ่มจุดสถานที่',
+  PLACE_UPDATE: 'แก้ไขจุดสถานที่',
+  PLACE_DELETE: 'ลบจุดสถานที่',
+  PLACE_RESTORE: 'กู้คืนจุดสถานที่',
+  CATEGORY_CREATE: 'เพิ่มหมวดหมู่',
+  CATEGORY_UPDATE: 'แก้ไขหมวดหมู่',
+  CATEGORY_DELETE: 'ลบหมวดหมู่',
+  CATEGORY_RESTORE: 'กู้คืนหมวดหมู่',
+  KML_IMPORT: 'นำเข้า My Maps',
   OFFICER_UPDATE: 'จัดการตำรวจ',
 };
 
-export function renderAdminView({
-  logs,
-  officers,
-  patients,
-  initialSubTab = 'logs',
-  onSubTabChange,
-}) {
-  let subTab = initialSubTab;
+export function renderAdminView({ logs, officers, places, categories }) {
+  let subTab = 'logs';
   let logFilterAction = 'ALL';
   let logSearch = '';
   let officerSearch = '';
 
-  const setSubTab = (tab) => {
-    subTab = tab;
-    onSubTabChange?.(tab);
-  };
-
+  const categoryById = Object.fromEntries((categories || []).map((c) => [c.id, c]));
   const root = el('div', {});
   const body = el('div', {});
 
@@ -43,11 +37,11 @@ export function renderAdminView({
           type: 'button',
           class: `btn ${subTab === 'logs' ? 'btn-maroon' : 'btn-outline'}`,
           onClick: () => {
-            setSubTab('logs');
+            subTab = 'logs';
             renderContent();
           },
         },
-        `📋 ประวัติการลงข้อมูลตำรวจ (${logs.length})`
+        `📋 ประวัติการแก้ไขข้อมูลตำรวจ (${logs.length})`
       ),
       el(
         'button',
@@ -55,7 +49,7 @@ export function renderAdminView({
           type: 'button',
           class: `btn ${subTab === 'officers' ? 'btn-maroon' : 'btn-outline'}`,
           onClick: () => {
-            setSubTab('officers');
+            subTab = 'officers';
             renderContent();
           },
         },
@@ -67,11 +61,11 @@ export function renderAdminView({
           type: 'button',
           class: `btn ${subTab === 'byOfficer' ? 'btn-maroon' : 'btn-outline'}`,
           onClick: () => {
-            setSubTab('byOfficer');
+            subTab = 'byOfficer';
             renderContent();
           },
         },
-        '📊 สรุปผู้ลงข้อมูลแต่ละรายชื่อ'
+        '📊 สรุปผู้ลงข้อมูลแต่ละจุดสถานที่'
       )
     );
   }
@@ -79,18 +73,14 @@ export function renderAdminView({
   function renderLogsSection() {
     const searchInput = el('input', {
       type: 'search',
-      placeholder: 'ค้นหาชื่อตำรวจ, นามเรียกขาน, เบอร์โทร, หรือชื่อผู้ป่วย...',
+      placeholder: 'ค้นหาชื่อตำรวจ, นามเรียกขาน, เบอร์โทร, ชื่อสถานที่ หรือหมวดหมู่...',
       value: logSearch,
     });
     const actionSelect = el(
       'select',
       { 'aria-label': 'กรองตามประเภทการกระทำ' },
       el('option', { value: 'ALL' }, 'ทุกการกระทำ'),
-      el('option', { value: 'CREATE' }, 'เพิ่มข้อมูล'),
-      el('option', { value: 'UPDATE' }, 'แก้ไขข้อมูล'),
-      el('option', { value: 'DELETE' }, 'ลบข้อมูล'),
-      el('option', { value: 'RESTORE' }, 'กู้คืนข้อมูล'),
-      el('option', { value: 'OFFICER_UPDATE' }, 'จัดการรายชื่อตำรวจ')
+      Object.entries(ACTION_LABELS).map(([k, lbl]) => el('option', { value: k }, lbl))
     );
     actionSelect.value = logFilterAction;
 
@@ -102,14 +92,7 @@ export function renderAdminView({
       const filtered = logs.filter((l) => {
         if (logFilterAction !== 'ALL' && l.action !== logFilterAction) return false;
         if (!q) return true;
-        const hay = [
-          l.actor?.fullName,
-          l.actor?.callsign,
-          l.actor?.username,
-          l.targetName,
-          l.targetNationalId,
-          l.summary,
-        ]
+        const hay = [l.actor?.fullName, l.actor?.callsign, l.actor?.username, l.targetName, l.summary]
           .filter(Boolean)
           .join(' ')
           .toLowerCase();
@@ -134,19 +117,19 @@ export function renderAdminView({
       for (const item of filtered) {
         const actor = item.actor || {};
         const canRestore = Boolean(
-          item.previousSnapshot && (item.action === 'DELETE' || item.action === 'UPDATE')
+          item.previousSnapshot &&
+            ['PLACE_DELETE', 'PLACE_UPDATE', 'CATEGORY_DELETE', 'CATEGORY_UPDATE'].includes(item.action)
         );
         const restoreBtn = canRestore
           ? el(
               'button',
               {
                 type: 'button',
-                class: 'btn btn-navy btn-sm',
+                class: 'btn btn-navy btn-xs',
                 onClick: async () => {
-                  const verb = item.action === 'DELETE' ? 'ลบ' : 'แก้ไข';
                   const ok = await openConfirmDialog({
                     title: 'ยืนยันการกู้คืนข้อมูลเดิม',
-                    message: `ต้องการกู้คืนข้อมูลของ "${item.targetName || '-'}" กลับเป็นสภาพก่อนที่ ${actor.fullName || '-'} จะ${verb} เมื่อ ${formatThaiDateTime(item.timestamp)} ใช่หรือไม่?`,
+                    message: `ต้องการกู้คืน "${item.targetName || '-'}" กลับเป็นสภาพก่อนที่ ${actor.fullName || '-'} จะดำเนินการเมื่อ ${formatThaiDateTime(item.timestamp)} ใช่หรือไม่?`,
                     confirmLabel: '↩️ ยืนยันกู้คืนข้อมูล',
                     danger: false,
                   });
@@ -159,7 +142,7 @@ export function renderAdminView({
                   }
                 },
               },
-              item.action === 'DELETE' ? '↩️ กู้คืนข้อมูลเดิม' : '↩️ ย้อนกลับค่าเดิม'
+              '↩️ กู้คืนค่าเดิม'
             )
           : el('span', { style: 'color:#94a3b8;font-size:0.82rem;' }, '-');
 
@@ -172,23 +155,14 @@ export function renderAdminView({
               'th',
               { scope: 'row' },
               actor.fullName || '-',
-              el(
-                'span',
-                { class: 'muted-sub' },
-                `${actor.callsign || '-'} | บัญชี: ${actor.username || '-'}`
-              )
+              el('span', { class: 'muted-sub' }, `${actor.callsign || '-'} | บัญชี: ${actor.username || '-'}`)
             ),
             el(
               'td',
               { 'data-label': 'การดำเนินการ' },
               el('span', { class: `action-badge ${item.action}` }, ACTION_LABELS[item.action] || item.action)
             ),
-            el(
-              'td',
-              { 'data-label': 'บุคคลที่ถูกจัดการ' },
-              el('strong', {}, item.targetName || '-'),
-              el('span', { class: 'muted-sub' }, `เลขบัตร/อ้างอิง: ${item.targetNationalId || '-'}`)
-            ),
+            el('td', { 'data-label': 'รายการที่ถูกจัดการ' }, el('strong', {}, item.targetName || '-')),
             el('td', { 'data-label': 'รายละเอียด' }, item.summary || '-'),
             el('td', { 'data-label': 'กู้คืน' }, restoreBtn)
           )
@@ -204,7 +178,6 @@ export function renderAdminView({
       logFilterAction = actionSelect.value;
       updateLogsTable();
     });
-
     updateLogsTable();
 
     const syncBtn =
@@ -221,11 +194,11 @@ export function renderAdminView({
                 try {
                   const res = await dataService.ensureFirebaseSeededIfEmpty(true);
                   showToast(
-                    `ซิงค์ข้อมูลตั้งต้นสำเร็จ (ตำรวจ ${res.officersSeeded} นาย, รายชื่อ ${res.patientsSeeded} รายการ)`,
+                    `ซิงค์สำเร็จ (ตำรวจ ${res.officersSeeded}, หมวดหมู่ ${res.categoriesSeeded}, จุดตั้งต้น ${res.placesSeeded})`,
                     'success'
                   );
                 } catch (err) {
-                  showToast(err?.message || 'ซิงค์ข้อมูลไม่สำเร็จ', 'error');
+                  showToast(err?.message || 'ซิงค์ไม่สำเร็จ', 'error');
                 } finally {
                   btn.disabled = false;
                   btn.textContent = '☁️ ซิงค์ข้อมูลตั้งต้นขึ้น Firebase';
@@ -245,7 +218,7 @@ export function renderAdminView({
         el(
           'div',
           { style: 'display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:0.5rem;margin-bottom:0.75rem;' },
-          el('h2', { style: 'margin:0;' }, '🛡️ ตรวจสอบประวัติการลงข้อมูลของเจ้าหน้าที่ตำรวจ'),
+          el('h2', { style: 'margin:0;' }, '🛡️ ตรวจสอบประวัติการเพิ่ม/แก้ไขข้อมูลแผนที่ของเจ้าหน้าที่ตำรวจ'),
           syncBtn
         ),
         el('div', { class: 'search-row' }, searchInput, actionSelect)
@@ -260,7 +233,6 @@ export function renderAdminView({
           el(
             'table',
             { class: 'data-table' },
-            el('caption', {}, 'ประวัติการบันทึก แก้ไข และลบข้อมูลบุคคลวิกลจริต'),
             el(
               'thead',
               {},
@@ -270,7 +242,7 @@ export function renderAdminView({
                 el('th', { scope: 'col' }, 'วัน-เวลา'),
                 el('th', { scope: 'col' }, 'เจ้าหน้าที่ตำรวจผู้ดำเนินการ'),
                 el('th', { scope: 'col' }, 'การกระทำ'),
-                el('th', { scope: 'col' }, 'ข้อมูลบุคคล'),
+                el('th', { scope: 'col' }, 'สถานที่ / หมวดหมู่'),
                 el('th', { scope: 'col' }, 'รายละเอียดการเปลี่ยนแปลง'),
                 el('th', { scope: 'col' }, 'กู้คืน')
               )
@@ -283,25 +255,37 @@ export function renderAdminView({
   }
 
   function renderByOfficerSection() {
-    // แสดงรายชื่อบุคคลทั้งหมดพร้อมผู้ลงข้อมูล/แก้ไขล่าสุด (เน้นรายการที่ตำรวจลงหรือแก้ไขจริง)
-    const modified = patients.filter(
-      (p) => p.updatedBy?.role && p.updatedBy.role !== 'system'
-    );
-
+    const modified = places.filter((p) => p.updatedBy?.role && p.updatedBy.role !== 'system');
+    const list = modified.length ? modified : places.slice(0, 40);
     const tbody = el('tbody', {});
-    const list = modified.length ? modified : patients.slice(0, 30);
 
     for (const p of list) {
       const c = p.createdBy || {};
       const u = p.updatedBy || {};
+      const cat = categoryById[p.categoryId];
       tbody.appendChild(
         el(
           'tr',
           {},
-          el('th', { scope: 'row' }, p.fullName || '-', el('span', { class: 'muted-sub' }, p.nationalId || '-')),
-          el('td', { 'data-label': 'ผู้สร้างรายการ' }, c.fullName || '-', el('span', { class: 'muted-sub' }, `${c.callsign || '-'} (${c.username || '-'})`)),
-          el('td', { 'data-label': 'ผู้แก้ไขล่าสุด' }, u.fullName || '-', el('span', { class: 'muted-sub' }, `${u.callsign || '-'} (${u.username || '-'})`)),
-          el('td', { 'data-label': 'อัปเดตล่าสุดเมื่อ' }, formatThaiDateTime(p.updatedAt))
+          el(
+            'th',
+            { scope: 'row' },
+            p.name || '-',
+            el('span', { class: 'muted-sub' }, `${cat?.icon || '📍'} ${cat?.name || '-'}`)
+          ),
+          el(
+            'td',
+            { 'data-label': 'ผู้สร้างรายการ' },
+            c.fullName || '-',
+            el('span', { class: 'muted-sub' }, `${c.callsign || '-'} (${c.username || '-'})`)
+          ),
+          el(
+            'td',
+            { 'data-label': 'ผู้แก้ไขล่าสุด' },
+            u.fullName || '-',
+            el('span', { class: 'muted-sub' }, `${u.callsign || '-'} (${u.username || '-'})`)
+          ),
+          el('td', { 'data-label': 'เวลาล่าสุด' }, formatThaiDateTime(p.updatedAt))
         )
       );
     }
@@ -316,8 +300,8 @@ export function renderAdminView({
           'h2',
           { id: 'by-officer-caption' },
           modified.length
-            ? `รายการที่เจ้าหน้าที่ตำรวจเพิ่ม/ปรับปรุงข้อมูล (${modified.length} รายการ)`
-            : 'ยังไม่มีรายการที่แก้ไขเพิ่มเติมจากไฟล์ตั้งต้น (แสดงตัวอย่าง 30 รายการแรก)'
+            ? `จุดสถานที่ที่เจ้าหน้าที่ตำรวจเพิ่ม/ปรับปรุงข้อมูล (${modified.length} จุด)`
+            : 'ยังไม่มีรายการที่แก้ไขเพิ่มเติมจากข้อมูลตั้งต้น'
         )
       ),
       el(
@@ -326,14 +310,13 @@ export function renderAdminView({
         el(
           'table',
           { class: 'data-table' },
-          el('caption', {}, 'สรุปผู้ลงข้อมูลและผู้แก้ไขล่าสุดของบุคคลวิกลจริต'),
           el(
             'thead',
             {},
             el(
               'tr',
               {},
-              el('th', { scope: 'col' }, 'ผู้ป่วย'),
+              el('th', { scope: 'col' }, 'สถานที่ / หมวดหมู่'),
               el('th', { scope: 'col' }, 'ผู้บันทึกตั้งต้น'),
               el('th', { scope: 'col' }, 'ผู้แก้ไขล่าสุด'),
               el('th', { scope: 'col' }, 'เวลาล่าสุด')
@@ -346,20 +329,10 @@ export function renderAdminView({
   }
 
   function renderOfficersSection() {
-    let editingOfficer = null;
-
-    const formTitle = el('h2', { style: 'margin:0 0 0.35rem;font-size:1rem;' }, '➕ เพิ่มข้าราชการตำรวจที่มีสิทธิ์เข้าสู่ระบบ');
-    const formHint = el(
-      'p',
-      { class: 'field-hint', style: 'margin:0 0 0.85rem;' },
-      'เพิ่มเบอร์โทรศัพท์เพื่อใช้เป็น Username เข้าสู่ระบบได้เลย (รหัสผ่านเริ่มต้นสำหรับตำรวจทุกนายคือ 1234)'
-    );
-
     const nameInput = el('input', { type: 'text', required: true, placeholder: 'เช่น ส.ต.ท.สมชาย ใจดี' });
     const phoneInput = el('input', { type: 'text', required: true, inputmode: 'numeric', placeholder: '0812345678' });
     const posInput = el('input', { type: 'text', placeholder: 'เช่น ผบ.หมู่(ป.)ฯ' });
     const callsignInput = el('input', { type: 'text', placeholder: 'เช่น ปลาม้า 2135' });
-    const noteInput = el('input', { type: 'text', placeholder: 'เช่น ย้ายมาใหม่ / ปฏิบัติหน้าที่...' });
     const catSelect = el(
       'select',
       {},
@@ -369,98 +342,46 @@ export function renderAdminView({
     );
     catSelect.value = 'ชั้นประทวน';
 
-    const saveOfficerBtn = el('button', { type: 'submit', class: 'btn btn-navy' }, '💾 เพิ่มรายชื่อตำรวจ');
-    const cancelEditBtn = el(
-      'button',
-      {
-        type: 'button',
-        class: 'btn btn-outline',
-        hidden: true,
-        onClick: () => resetOfficerForm(),
-      },
-      'ยกเลิกการแก้ไข'
-    );
-
-    function resetOfficerForm() {
-      editingOfficer = null;
-      formTitle.textContent = '➕ เพิ่มข้าราชการตำรวจที่มีสิทธิ์เข้าสู่ระบบ';
-      saveOfficerBtn.textContent = '💾 เพิ่มรายชื่อตำรวจ';
-      cancelEditBtn.hidden = true;
-      nameInput.value = '';
-      phoneInput.value = '';
-      posInput.value = '';
-      callsignInput.value = '';
-      noteInput.value = '';
-      catSelect.value = 'ชั้นประทวน';
-    }
-
-    function startEditOfficer(officer) {
-      editingOfficer = officer;
-      formTitle.textContent = `✏️ แก้ไขข้อมูลตำรวจ: ${officer.fullName}`;
-      saveOfficerBtn.textContent = '💾 บันทึกการแก้ไข';
-      cancelEditBtn.hidden = false;
-      nameInput.value = officer.fullName || '';
-      phoneInput.value = officer.phone || '';
-      posInput.value = officer.position || '';
-      callsignInput.value = officer.callsign || '';
-      noteInput.value = officer.note || '';
-      catSelect.value = officer.category || 'ชั้นประทวน';
-      addOfficerForm.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      nameInput.focus();
-    }
-
     const addOfficerForm = el(
       'form',
       {
         class: 'officer-form-card',
         onSubmit: async (e) => {
           e.preventDefault();
-          saveOfficerBtn.disabled = true;
           try {
-            await dataService.saveOfficer(
-              {
-                seq: editingOfficer?.seq,
-                fullName: nameInput.value,
-                phone: phoneInput.value,
-                position: posInput.value,
-                callsign: callsignInput.value,
-                category: catSelect.value,
-                note: noteInput.value,
-                active: editingOfficer ? editingOfficer.active !== false : true,
-              },
-              editingOfficer?.phone || null
-            );
-            showToast(
-              editingOfficer
-                ? `อัปเดตข้อมูล "${nameInput.value}" เรียบร้อยแล้ว`
-                : `เพิ่มบัญชีตำรวจ "${nameInput.value}" เรียบร้อยแล้ว (รหัสผ่านเข้าใช้: 1234)`,
-              'success'
-            );
-            resetOfficerForm();
+            await dataService.saveOfficer({
+              fullName: nameInput.value,
+              phone: phoneInput.value,
+              position: posInput.value,
+              callsign: callsignInput.value,
+              category: catSelect.value,
+              active: true,
+            });
+            showToast(`บันทึกบัญชีตำรวจ "${nameInput.value}" เรียบร้อยแล้ว`, 'success');
+            nameInput.value = '';
+            phoneInput.value = '';
+            posInput.value = '';
+            callsignInput.value = '';
           } catch (err) {
             showToast(err?.message || 'บันทึกไม่สำเร็จ', 'error');
-          } finally {
-            saveOfficerBtn.disabled = false;
           }
         },
       },
-      formTitle,
-      formHint,
+      el('h2', { style: 'margin:0 0 0.75rem;font-size:1rem;' }, '➕ เพิ่ม / อัปเดตข้าราชการตำรวจที่มีสิทธิ์เข้าสู่ระบบ'),
       el(
         'div',
         { class: 'form-grid-3', style: 'margin-bottom:0.75rem;' },
         el('div', { class: 'field' }, el('label', {}, 'ยศ ชื่อ-สกุล *'), nameInput),
-        el('div', { class: 'field' }, el('label', {}, 'เบอร์โทรศัพท์ (Username เข้าสู่ระบบ) *'), phoneInput),
+        el('div', { class: 'field' }, el('label', {}, 'เบอร์โทรศัพท์ (Username) *'), phoneInput),
         el('div', { class: 'field' }, el('label', {}, 'นามเรียกขาน'), callsignInput)
       ),
       el(
         'div',
-        { class: 'form-grid-3', style: 'margin-bottom:0.75rem;' },
+        { class: 'form-grid-3', style: 'align-items:end;' },
         el('div', { class: 'field' }, el('label', {}, 'ตำแหน่ง'), posInput),
         el('div', { class: 'field' }, el('label', {}, 'สังกัด/ระดับ'), catSelect),
-        el('div', { class: 'field' }, el('label', {}, 'หมายเหตุ'), noteInput)
-      ),
-      el('div', { style: 'display:flex;flex-wrap:wrap;gap:0.5rem;justify-content:flex-end;' }, cancelEditBtn, saveOfficerBtn)
+        el('button', { type: 'submit', class: 'btn btn-navy' }, '💾 บันทึกรายชื่อตำรวจ')
+      )
     );
 
     const searchInput = el('input', {
@@ -475,28 +396,14 @@ export function renderAdminView({
     function updateOfficersTable() {
       clearNode(tbody);
       const q = officerSearch.trim().toLowerCase();
-      const qDigits = normalizePhone(officerSearch);
       const filtered = officers.filter((o) => {
         if (!q) return true;
-        return (
-          (o.fullName || '').toLowerCase().includes(q) ||
-          (o.callsign || '').toLowerCase().includes(q) ||
-          (o.position || '').toLowerCase().includes(q) ||
-          (o.note || '').toLowerCase().includes(q) ||
-          (qDigits && normalizePhone(o.phone).includes(qDigits))
-        );
+        return [o.fullName, o.phone, o.phoneDisplay, o.callsign, o.position, o.category]
+          .filter(Boolean)
+          .join(' ')
+          .toLowerCase()
+          .includes(q);
       });
-
-      if (!filtered.length) {
-        tbody.appendChild(
-          el(
-            'tr',
-            {},
-            el('td', { colspan: '6', style: 'text-align:center;padding:2rem;color:#64748b;' }, 'ไม่พบรายชื่อตำรวจที่ค้นหา')
-          )
-        );
-        return;
-      }
 
       for (const o of filtered) {
         const isActive = o.active !== false;
@@ -504,70 +411,33 @@ export function renderAdminView({
           el(
             'tr',
             {},
-            el('th', { scope: 'row' }, o.fullName, el('span', { class: 'muted-sub' }, `${o.position || '-'} (${o.category || '-'})`)),
-            el('td', { 'data-label': 'เบอร์โทร (Username)' }, o.phoneDisplay || formatPhone(o.phone)),
+            el('th', { scope: 'row' }, o.fullName || '-', el('span', { class: 'muted-sub' }, o.position || '-')),
             el('td', { 'data-label': 'นามเรียกขาน' }, o.callsign || '-'),
-            el('td', { 'data-label': 'หมายเหตุ' }, o.note || '-'),
+            el('td', { 'data-label': 'เบอร์โทรศัพท์' }, o.phoneDisplay || o.phone || '-'),
+            el('td', { 'data-label': 'ระดับ' }, o.category || '-'),
             el(
               'td',
               { 'data-label': 'สถานะ' },
-              el('span', { class: `color-badge ${isActive ? 'green' : 'red'}` }, isActive ? 'ใช้งานได้' : 'ระงับสิทธิ์')
+              el('span', { class: `status-pill ${isActive ? 'active' : 'inactive'}` }, isActive ? 'ใช้งานได้' : 'ระงับสิทธิ์')
             ),
             el(
               'td',
               { 'data-label': 'จัดการ' },
               el(
-                'div',
-                { class: 'table-actions' },
-                el(
-                  'button',
-                  {
-                    type: 'button',
-                    class: 'btn btn-navy btn-sm',
-                    onClick: () => startEditOfficer(o),
+                'button',
+                {
+                  type: 'button',
+                  class: `btn btn-xs ${isActive ? 'btn-danger-outline' : 'btn-outline'}`,
+                  onClick: async () => {
+                    try {
+                      await dataService.toggleOfficerActive(o);
+                      showToast(`${isActive ? 'ระงับสิทธิ์' : 'เปิดใช้งาน'} ${o.fullName} เรียบร้อย`, 'success');
+                    } catch (err) {
+                      showToast(err?.message || 'เปลี่ยนสถานะไม่สำเร็จ', 'error');
+                    }
                   },
-                  '✏️ แก้ไข'
-                ),
-                el(
-                  'button',
-                  {
-                    type: 'button',
-                    class: 'btn btn-outline btn-sm',
-                    onClick: async () => {
-                      try {
-                        await dataService.saveOfficer({ ...o, active: !isActive }, o.phone);
-                        showToast(`${!isActive ? 'เปิดสิทธิ์' : 'ระงับสิทธิ์'} ${o.fullName} แล้ว`, 'success');
-                      } catch (err) {
-                        showToast(err?.message || 'ดำเนินการไม่สำเร็จ', 'error');
-                      }
-                    },
-                  },
-                  isActive ? 'ระงับสิทธิ์' : 'เปิดสิทธิ์'
-                ),
-                el(
-                  'button',
-                  {
-                    type: 'button',
-                    class: 'btn btn-danger-outline btn-sm',
-                    onClick: async () => {
-                      const confirmed = await openConfirmDialog({
-                        title: '⚠️ คุณแน่ใจใช่ไหมว่าจะลบข้อมูลตำรวจรายนี้?',
-                        message: `ต้องการลบ "${o.fullName}" (เบอร์ ${o.phoneDisplay || o.phone}) ออกจากระบบหรือไม่? หลังลบแล้วเบอร์โทรนี้จะไม่สามารถเข้าสู่ระบบได้อีก`,
-                        confirmLabel: 'ใช่, ยืนยันลบรายชื่อ',
-                        danger: true,
-                      });
-                      if (!confirmed) return;
-                      try {
-                        await dataService.deleteOfficer(o);
-                        if (editingOfficer?.phone === o.phone) resetOfficerForm();
-                        showToast(`ลบ "${o.fullName}" ออกจากระบบแล้ว`, 'success');
-                      } catch (err) {
-                        showToast(err?.message || 'ลบไม่สำเร็จ', 'error');
-                      }
-                    },
-                  },
-                  '🗑️ ลบ'
-                )
+                },
+                isActive ? 'ระงับสิทธิ์' : 'เปิดใช้งาน'
               )
             )
           )
@@ -587,30 +457,24 @@ export function renderAdminView({
       addOfficerForm,
       el(
         'section',
-        { class: 'table-card' },
+        { class: 'table-card', style: 'margin-top:1rem;' },
+        el('div', { class: 'table-toolbar' }, el('h2', {}, `รายชื่อข้าราชการตำรวจ (${officers.length} นาย)`), searchInput),
         el(
           'div',
-          { class: 'table-toolbar' },
-          el('h2', { id: 'officers-table-caption' }, `บัญชีรายชื่อตำรวจ สภ.บางปลาม้า (${officers.length} นาย)`),
-          searchInput
-        ),
-        el(
-          'div',
-          { class: 'table-wrapper', tabindex: '0', role: 'region', 'aria-labelledby': 'officers-table-caption' },
+          { class: 'table-wrapper', tabindex: '0' },
           el(
             'table',
             { class: 'data-table' },
-            el('caption', {}, 'รายชื่อข้าราชการตำรวจ สภ.บางปลาม้า'),
             el(
               'thead',
               {},
               el(
                 'tr',
                 {},
-                el('th', { scope: 'col' }, 'ยศ ชื่อ-สกุล'),
-                el('th', { scope: 'col' }, 'เบอร์โทรศัพท์'),
+                el('th', { scope: 'col' }, 'ยศ ชื่อ-สกุล / ตำแหน่ง'),
                 el('th', { scope: 'col' }, 'นามเรียกขาน'),
-                el('th', { scope: 'col' }, 'หมายเหตุ'),
+                el('th', { scope: 'col' }, 'เบอร์โทรศัพท์ (Username)'),
+                el('th', { scope: 'col' }, 'ระดับ'),
                 el('th', { scope: 'col' }, 'สถานะ'),
                 el('th', { scope: 'col' }, 'จัดการ')
               )
@@ -626,13 +490,9 @@ export function renderAdminView({
     clearNode(root);
     root.appendChild(renderSubTabs());
     clearNode(body);
-    if (subTab === 'logs') {
-      body.appendChild(renderLogsSection());
-    } else if (subTab === 'officers') {
-      body.appendChild(renderOfficersSection());
-    } else {
-      body.appendChild(renderByOfficerSection());
-    }
+    if (subTab === 'logs') body.appendChild(renderLogsSection());
+    else if (subTab === 'officers') body.appendChild(renderOfficersSection());
+    else body.appendChild(renderByOfficerSection());
     root.appendChild(body);
   }
 
